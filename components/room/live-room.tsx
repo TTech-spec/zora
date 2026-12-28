@@ -232,7 +232,7 @@ function Tile({ trackRef, raised, saver, handOrder, className, compact, mirror =
   );
 }
 
-function Stage({ roomName, title, initialSaver, wantCam, callPrefs }: { roomName: string; title: string; initialSaver: boolean; wantCam: boolean; callPrefs: ReturnType<typeof useCallPrefs> }) {
+function Stage({ roomName, title: fallbackTitle, initialSaver, wantCam, callPrefs }: { roomName: string; title: string; initialSaver: boolean; wantCam: boolean; callPrefs: ReturnType<typeof useCallPrefs> }) {
   const state = useConnectionState();
   const participants = useParticipants();
   const remotes = useRemoteParticipants();
@@ -382,6 +382,7 @@ function Stage({ roomName, title, initialSaver, wantCam, callPrefs }: { roomName
   // The agenda comes from the meeting (people who can't read it just see the title).
   const zora = useZora();
   const meeting = zora.meetings.find((m) => m.room === roomName);
+  const title = meeting?.title || fallbackTitle;
   const agenda = meeting?.agenda ?? [];
   const [topic, setTopicLocal] = React.useState(0);
   // The agenda position is shared: when the host moves on, everyone's bar moves.
@@ -485,8 +486,13 @@ function Stage({ roomName, title, initialSaver, wantCam, callPrefs }: { roomName
   const [aloneSince, setAloneSince] = React.useState(() => Date.now());
   const [stillWaiting, setStillWaiting] = React.useState(false);
   const alone = participants.length === 1;
+  // Restart the clock only when someone arrives or leaves. (Resetting it from the timer below would redraw the call forever.)
   React.useEffect(() => {
-    if (!alone) return void (setStillWaiting(false), setAloneSince(Date.now()));
+    setStillWaiting(false);
+    setAloneSince(Date.now());
+  }, [alone]);
+  React.useEffect(() => {
+    if (!alone) return;
     const id = setInterval(() => {
       const gone = Date.now() - aloneSince;
       if (gone > 12 * 60e3) void endForEveryone();
@@ -547,8 +553,8 @@ function Stage({ roomName, title, initialSaver, wantCam, callPrefs }: { roomName
     setEnding(true);
     try {
       if (recorder.on) await stopRecording();
-      if (meeting && meeting.host_id === zora.me?.id)
-        await updateMeeting(roomName, { ended_at: new Date().toISOString(), started_at: meeting.started_at ?? new Date().toISOString(), agenda: agenda.map((a, i) => ({ ...a, state: i <= topic ? "covered" : "moved" })) }).catch(() => {});
+      if (amHost)
+        await updateMeeting(roomName, { ended_at: new Date().toISOString(), ...(meeting ? { started_at: meeting.started_at ?? new Date().toISOString(), agenda: agenda.map((a, i) => ({ ...a, state: i <= topic ? ("covered" as const) : ("moved" as const) })) } : {}) }).catch(() => {});
       await Promise.all(remotes.map((p) => manage(roomName, "remove", p.identity).catch(() => {})));
     } finally {
       room.disconnect();
@@ -591,7 +597,10 @@ function Stage({ roomName, title, initialSaver, wantCam, callPrefs }: { roomName
   const btn = (active: boolean, off = false) =>
     cn("relative grid size-[52px] shrink-0 place-items-center rounded-full text-[#1f1d2b] transition-colors [&_svg]:size-5", off ? "bg-[#eceaf5] text-[#67637b]" : active ? "bg-[#e6e6fe] text-[#4546d6]" : "bg-transparent hover:bg-[#eceaf5]/70");
 
-  if (state === ConnectionState.Connecting)
+  // Nothing in the room is usable (or allowed to send messages) until the call has connected once.
+  const everIn = React.useRef(false);
+  if (state === ConnectionState.Connected) everIn.current = true;
+  if (state === ConnectionState.Connecting || !everIn.current)
     return (
       <div className="grid flex-1 place-items-center text-white/70">
         <span className="flex items-center gap-2">
@@ -658,7 +667,7 @@ function Stage({ roomName, title, initialSaver, wantCam, callPrefs }: { roomName
             );
           })()}
           {participants.length === 1 && told.length > 0 && told.length <= 6 && (
-            <div className="absolute inset-x-0 bottom-20 z-10 mx-auto flex w-fit flex-wrap justify-center gap-2">
+            <div className="absolute inset-x-0 bottom-28 z-10 mx-auto flex w-fit flex-wrap justify-center gap-2">
               {told.map((i) => (
                 <div key={i.id} className="flex w-[92px] flex-col items-center gap-1.5 rounded-[18px] border border-dashed border-[#a29eb0] bg-white/40 px-2 py-3">
                   <span className="grid size-10 place-items-center rounded-full bg-[#eeeefe] text-[13px] font-semibold text-[#4546d6]">{initials(i.name)}</span>
@@ -681,7 +690,7 @@ function Stage({ roomName, title, initialSaver, wantCam, callPrefs }: { roomName
             </div>
           )}
           {participants.length === 1 && (
-            <div className="absolute inset-x-0 bottom-4 z-10 mx-auto flex w-fit gap-2">
+            <div className="absolute inset-x-0 bottom-14 z-10 mx-auto flex w-fit gap-2">
               <button onClick={() => setAddOpen(true)} className="glass flex h-10 items-center gap-2 rounded-full px-4 text-[15px] font-medium text-[#1f1d2b]">
                 <Plus className="size-4" /> Add people
               </button>
@@ -1002,7 +1011,7 @@ function Stage({ roomName, title, initialSaver, wantCam, callPrefs }: { roomName
           <MoreTile icon={<NotebookPen />} label={autoNotes && noteCount > 0 ? `Notes · ${noteCount}` : "Notes"} badge={autoNotes ? "On" : undefined} onClick={toggleNotes} />
           <MoreTile icon={<WifiLow />} label="Data saver" badge={saver ? "On" : undefined} onClick={() => setSaver((v) => !v)} />
           <MoreTile icon={<LayoutGrid />} label="Layout" onClick={() => more(() => setLayoutSheet(true))} />
-          <MoreTile icon={<Share2 />} label="Share link" onClick={() => more(() => shareLink(title))} />
+          <MoreTile icon={<Share2 />} label="Share link" onClick={() => more(() => shareLink(title, `${window.location.origin}/room/${roomName}`))} />
         </div>
         <button onClick={() => setMoreOpen(false)} className="mt-3 h-14 w-full rounded-full bg-surface-sunk text-[15px] font-medium">
           Close
@@ -1011,6 +1020,7 @@ function Stage({ roomName, title, initialSaver, wantCam, callPrefs }: { roomName
 
       <CallSheet open={layoutSheet} onClose={() => setLayoutSheet(false)} label="Layout">
         <LayoutPanel prefs={callPrefs.prefs} set={callPrefs.set} saveDefault={callPrefs.saveDefault} phone />
+        <button onClick={() => setLayoutSheet(false)} className="mt-3 h-14 w-full rounded-full bg-surface-sunk text-[15px] font-medium">Done</button>
       </CallSheet>
 
       {/* Figma 4.6 "Wrap up": the host can end it for everyone; anyone can just leave. */}

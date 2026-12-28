@@ -95,6 +95,11 @@ export async function fbUidByEmail(email: string | null | undefined) {
   const e = email?.trim().toLowerCase();
   if (!e) return null;
   if (uidCache.has(e)) return uidCache.get(e)!;
+  // People added by @username are saved as "<username>@zora.user": find them by that name.
+  if (e.endsWith("@zora.user")) {
+    const hit = (await adminDb().collection("profiles").where("username", "==", e.slice(0, -"@zora.user".length)).limit(1).get()).docs[0];
+    return hit?.id ?? null;
+  }
   const uid = await adminAuth()
     .getUserByEmail(e)
     .then((u) => u.uid)

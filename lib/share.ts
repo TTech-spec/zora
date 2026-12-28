@@ -2,8 +2,8 @@
 import { toast } from "sonner";
 
 /** Share the meeting link: the phone's share sheet where there is one, else copy it. */
-export async function shareLink(title = "Join my Zora meeting") {
-  const url = window.location.href.split("?")[0];
+export async function shareLink(title = "Join my Zora meeting", link?: string) {
+  const url = link ?? window.location.href.split("?")[0];
   if (navigator.share) {
     try {
       await navigator.share({ title, text: title, url });

@@ -2,7 +2,7 @@
 import * as React from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useDataChannel, useLocalParticipant, useRoomContext } from "@livekit/components-react";
-import { RoomEvent, Track } from "livekit-client";
+import { ConnectionState, RoomEvent, Track } from "livekit-client";
 import { Check, Copy, Lock, Mic, Send, Volume2, VolumeX, X } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -274,18 +274,22 @@ export function Copilot({ open, onClose, roomName, sharing, auto = false, onCoun
   });
   React.useEffect(() => {
     if (!listening) return;
-    const ping = () => request(enc.encode("1"), { reliable: true }).catch(() => {});
+    // Never send before the call is connected: the call library remembers that failure and then
+    // refuses every later message (chat, reactions, hands) for the rest of the call.
+    const ping = () => void (room.state === ConnectionState.Connected && request(enc.encode("1"), { reliable: true }).catch(() => {}));
     ping();
+    room.on(RoomEvent.Connected, ping);
     const i = setInterval(ping, 20e3);
     window.dispatchEvent(new CustomEvent("hf-notes-self", { detail: true }));
     const own = (e: Event) => add((e as CustomEvent<Line>).detail);
     window.addEventListener("hf-notes-own", own);
     return () => {
       clearInterval(i);
+      room.off(RoomEvent.Connected, ping);
       window.dispatchEvent(new CustomEvent("hf-notes-self", { detail: false }));
       window.removeEventListener("hf-notes-own", own);
     };
-  }, [listening, request, add]);
+  }, [listening, request, add, room]);
 
   // Keep notes for this call on this device only (survives a reload, gone after a day).
   const key = `hf-copilot-${roomName}`;

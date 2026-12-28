@@ -1,7 +1,8 @@
 "use client";
 import * as React from "react";
 import { toast } from "sonner";
-import { Check, Search } from "lucide-react";
+import { Check, Search, Share2 } from "lucide-react";
+import { shareLink } from "@/lib/share";
 import { cn } from "@/lib/utils";
 import { PersonAvatar } from "@/components/app/zora";
 import { Sheet } from "@/components/app/meeting-views";
@@ -20,7 +21,7 @@ export function AddPeopleSheet({ open, onClose, room, onAdded }: { open: boolean
     .sort((a, b) => a.name.localeCompare(b.name));
   const has = (c: Contact) => picked.some((x) => x.id === c.id);
   const typed = q.trim();
-  const canType = !people.length && (/^\S+@\S+\.\S+$/.test(typed) || (typed.startsWith("@") && typed.length > 2));
+  const canType = !z.contacts.some((c) => c.email?.toLowerCase() === typed.toLowerCase()) && (/^\S+@\S+\.\S+$/.test(typed) || (typed.startsWith("@") && typed.length > 2));
 
   async function addTyped() {
     try {
@@ -55,6 +56,9 @@ export function AddPeopleSheet({ open, onClose, room, onAdded }: { open: boolean
         {canType && (
           <button type="button" onClick={addTyped} className="flex w-full items-center gap-3 py-3 text-left text-[15px] text-accent-text">Add {typed}</button>
         )}
+        {!people.length && !canType && !picked.length && (
+          <p className="py-4 text-[15px] leading-snug text-ink-muted">{typed ? `No one called “${typed}” in your people. Type their email or @username instead.` : "Type an email or @username to add someone, or send them the link."}</p>
+        )}
         {people.map((c) => (
           <button key={c.id} type="button" onClick={() => setPicked((p) => (has(c) ? p.filter((x) => x.id !== c.id) : [...p, c]))} className="flex w-full items-center gap-3 py-3 text-left">
             <PersonAvatar name={c.name} size={40} />
@@ -66,7 +70,10 @@ export function AddPeopleSheet({ open, onClose, room, onAdded }: { open: boolean
           </button>
         ))}
       </div>
-      <button type="button" disabled={busy} onClick={done} className="mt-3 h-[50px] w-full rounded-full bg-brand text-[15px] font-semibold text-white">
+      <button type="button" onClick={() => void shareLink(undefined, `${window.location.origin}/room/${room}`)} className="mt-2 flex h-11 w-full items-center justify-center gap-2 text-[15px] font-semibold text-accent-text">
+        <Share2 className="size-4" /> Share the link instead
+      </button>
+      <button type="button" disabled={busy} onClick={done} className="mt-1 h-[50px] w-full rounded-full bg-brand text-[15px] font-semibold text-white">
         {busy ? "Adding…" : picked.length ? `Add ${picked.length} ${picked.length === 1 ? "person" : "people"}` : "Done"}
       </button>
     </Sheet>
