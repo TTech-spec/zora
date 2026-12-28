@@ -12,6 +12,7 @@ import { WaitingRequests } from "@/components/room/waiting-room";
 import { shareLink } from "@/lib/share";
 import { endCall, minimiseCall, restoreCall } from "@/lib/call-store";
 import { useRouter } from "next/navigation";
+import { lastAppScreen } from "@/lib/nav";
 import { AddPeopleSheet } from "@/components/room/add-people";
 import * as React from "react";
 import Link from "next/link";
@@ -381,6 +382,8 @@ function Stage({ roomName, title: fallbackTitle, initialSaver, wantCam, callPref
   };
   // The agenda comes from the meeting (people who can't read it just see the title).
   const zora = useZora();
+  // Always move inside the app: a full page load (which Back can cause) would hang up the call.
+  const router = useRouter();
   const meeting = zora.meetings.find((m) => m.room === roomName);
   const title = meeting?.title || fallbackTitle;
   const agenda = meeting?.agenda ?? [];
@@ -614,7 +617,7 @@ function Stage({ roomName, title: fallbackTitle, initialSaver, wantCam, callPref
     <>
       {/* Figma: the bar at the top shows where the agenda is, and the time. Hosts tap it to move to the next topic. */}
       <header className="grid grid-cols-[44px_1fr_44px] items-center gap-2 px-4 pt-3 pb-3 sm:px-5" data-call-top>
-        <button onClick={() => { minimiseCall(); if (window.history.length > 1) window.history.back(); else window.location.assign("/dashboard"); }} aria-label="Minimise the call" className="glass grid size-11 place-items-center rounded-full text-[#1f1d2b]">
+        <button onClick={() => { minimiseCall(); router.push(zora.me ? lastAppScreen() : "/"); }} aria-label="Minimise the call" className="glass grid size-11 place-items-center rounded-full text-[#1f1d2b]">
           <ChevronDown className="size-5" />
         </button>
         <button

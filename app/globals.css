@@ -484,10 +484,22 @@ main .bg-surface:is(.rounded-lg, .rounded-xl, .rounded-md):not(input, textarea, 
 /* Inside a step-by-step screen the tab bar steps aside so the main button is reachable. */
 body[data-flow] nav[data-tabs] { display: none; }
 
-/* Page change: a short fade up. A CSS animation always finishes, so a page can never stay invisible. */
-@keyframes route-in { from { opacity: 0; transform: translateY(8px); } }
-.route-in { animation: route-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both; will-change: opacity, transform; }
+/* Page change: the new screen glides in from the side you are heading to. A CSS animation always finishes,
+   so a page can never stay invisible, and it can be tapped while it is still moving. */
+@keyframes route-in { from { opacity: 0; transform: translate3d(var(--slide-x, 0px), var(--slide-y, 8px), 0); } }
+.route-in { animation: route-in 340ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+.route-in[data-slide="next"] { --slide-x: 36px; --slide-y: 0px; }
+.route-in[data-slide="prev"] { --slide-x: -36px; --slide-y: 0px; }
 @media (prefers-reduced-motion: reduce) { .route-in { animation: none; } }
+
+.route-progress { position: fixed; inset: 0 0 auto; height: 3px; z-index: 80; pointer-events: none; transform-origin: 0 50%; background: var(--brand); animation: route-progress 6s cubic-bezier(0.1, 0.8, 0.2, 1) 90ms both; }
+@keyframes route-progress { from { transform: scaleX(0); } to { transform: scaleX(0.94); } }
+
+/* Every tap answers at once: no double-tap-to-zoom wait, and the thing you touched dims while pressed. */
+a, button, [role="button"], [role="tab"], [role="menuitem"], [role="switch"], label, summary { touch-action: manipulation; }
+@media (hover: none) {
+  a:active, button:not(:disabled):active, [role="button"]:active { opacity: 0.6; }
+}
 
 /* Flow 15 step 13: with the call minimised, the add button moves up so the bar never covers it. */
 .callbar { bottom: max(env(safe-area-inset-bottom), 0.75rem); }

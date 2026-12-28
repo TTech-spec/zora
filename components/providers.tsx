@@ -41,6 +41,8 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
   React.useEffect(() => {
     setV(read<Vertical>("hf-vertical", "general"));
+    // iPhone only shows the pressed look when the page listens for touches.
+    document.addEventListener("touchstart", () => {}, { passive: true });
     setTheme(document.documentElement.classList.contains("dark") ? "dark" : "light");
   }, []);
 

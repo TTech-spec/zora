@@ -46,6 +46,9 @@ export function NavTracker() {
   return null;
 }
 
+/** The app screen you were on before the call, for the Minimise button. */
+export const lastAppScreen = () => read().at(-1) ?? "/dashboard";
+
 /** Go back to where you came from, or to `fallback` when there is nowhere to go back to. */
 export function useBack(fallback: string) {
   const router = useRouter();

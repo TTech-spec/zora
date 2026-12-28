@@ -259,6 +259,40 @@ function NewMeetingFab() {
   );
 }
 
+const TAB_ORDER = ["/dashboard", "/items", "/people", "/booking", "/search"];
+/** Which way the next screen slides in: tabs follow their order in the bar, deeper screens come from the right, Back from the left. */
+function slideFrom(from: string, to: string) {
+  const a = TAB_ORDER.indexOf(from);
+  const b = TAB_ORDER.indexOf(to);
+  if (a >= 0 && b >= 0) return b > a ? "next" : "prev";
+  if (b >= 0) return "prev";
+  if (a >= 0) return "next";
+  return to.split("/").length < from.split("/").length ? "prev" : "next";
+}
+
+/** A thin line across the top while the next screen is on its way, so a tap always shows it was heard. */
+function RouteProgress({ pathname }: { pathname: string }) {
+  const [going, setGoing] = React.useState(false);
+  React.useEffect(() => setGoing(false), [pathname]);
+  React.useEffect(() => {
+    let stop: ReturnType<typeof setTimeout>;
+    const onClick = (e: MouseEvent) => {
+      const a = (e.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
+      if (!a || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0 || (a.target && a.target !== "_self") || a.hasAttribute("download")) return;
+      if (a.origin !== window.location.origin || a.pathname === window.location.pathname) return;
+      setGoing(true);
+      clearTimeout(stop);
+      stop = setTimeout(() => setGoing(false), 8000);
+    };
+    document.addEventListener("click", onClick, true);
+    return () => {
+      document.removeEventListener("click", onClick, true);
+      clearTimeout(stop);
+    };
+  }, []);
+  return going ? <div aria-hidden className="route-progress" /> : null;
+}
+
 function ConnectionBanner() {
   const { user, loading } = useSession();
   if (!isSupabaseConfigured && !isFirebaseConfigured)
@@ -281,6 +315,9 @@ function ConnectionBanner() {
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  // Remember the last two screens so the new one slides in from the right side.
+  const [trail, setTrail] = React.useState({ path: pathname, slide: "none" });
+  if (trail.path !== pathname) setTrail({ path: pathname, slide: slideFrom(trail.path, pathname) });
   const { user } = useSession();
   const ws = useWorkspace(user);
   const router = useRouter();
@@ -302,10 +339,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <Sidebar />
       </aside>
 
-      <div className="flex min-w-0 flex-col">
+      <div className="flex min-w-0 flex-col overflow-x-clip">
         {/* Plain CSS fade on each page. (The old fade-out-then-in could get stuck invisible on iPhone.) */}
         <main
             key={pathname}
+            data-slide={trail.slide}
             className={cn("route-in mx-auto w-full max-w-[1200px] flex-1 px-6 pt-6 lg:px-12 lg:pt-9 lg:pb-24", withTabs(pathname) ? "pb-44" : "pb-6")}
           >
             <ConnectionBanner />
@@ -323,6 +361,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </main>
       </div>
 
+      <RouteProgress pathname={pathname} />
       <NewMeetingFab />
       <MobileTabBar />
       <AskZora />

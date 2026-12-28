@@ -299,9 +299,12 @@ export default function RoomPage() {
   const call = useCall();
   const setLive = (l: { token: string; url: string; mic: boolean; cam: boolean; saver: boolean; isHost: boolean }) => startCall({ ...l, roomName: roomId, title: "Zora meeting" });
   // Return from the minimised bar lands here: show the room again.
+  // Only when this page opens: doing it on every change undid the Minimise button the moment it was tapped.
+  const here = React.useRef(call);
+  here.current = call;
   React.useEffect(() => {
-    if (call.live?.roomName === roomId && call.minimised) restoreCall();
-  }, [call.live?.roomName, call.minimised, roomId]);
+    if (here.current.live?.roomName === roomId && here.current.minimised) restoreCall();
+  }, [roomId]);
   type JoinOpts = { mic: boolean; cam: boolean; saver: boolean; name: string };
   const [waiting, setWaiting] = React.useState<{ id: string; opts: JoinOpts } | null>(null);
   const [rejected, setRejected] = React.useState(false);
