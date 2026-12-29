@@ -6,7 +6,7 @@ import { useWorkspace } from "@/lib/team";
 import { isFirebaseConfigured } from "@/lib/firebase/config";
 import { fbApi } from "@/lib/firebase/api";
 import { fbDb } from "@/lib/firebase/client";
-import { collection, doc, getDocs, query, setDoc, where } from "firebase/firestore";
+import { doc, setDoc } from "firebase/firestore";
 
 export type MeetingRow = { room: string; title: string; booking_id: string | null; started_at: string | null; ended_at: string | null; created_at: string; scheduled_for?: string | null };
 export type AttendanceRow = { id: string; identity: string; display_name: string; joined_at: string; seconds_present: number; status: "present" | "late" | "absent" | "excused"; marked_manually: boolean };
@@ -24,8 +24,9 @@ export function useMeetings() {
     if (sessionLoading) return;
     if (isFirebaseConfigured) {
       if (!user) return setLoading(false);
-      void getDocs(query(collection(fbDb()!, "meetings"), where("host_id", "==", owner)))
-        .then((snap) => setRows((snap.docs.map((d) => d.data()) as MeetingRow[]).sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 50)))
+      // Through the server, which knows whose team I'm in.
+      void fbApi<{ rows: MeetingRow[] }>("/api/host?get=meetings")
+        .then((j) => setRows(j.rows))
         .catch(() => {})
         .finally(() => setLoading(false));
       return;

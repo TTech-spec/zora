@@ -1,5 +1,6 @@
 "use client";
-import { collection, deleteDoc, doc, documentId, getDoc, getDocs, query, setDoc, updateDoc, where, writeBatch, type DocumentData } from "firebase/firestore";
+import { collection, deleteDoc, doc, getDoc, getDocs, query, setDoc, updateDoc, where, writeBatch, type DocumentData } from "firebase/firestore";
+import { fbApi } from "./api";
 import { currentFbUser, fbDb } from "./client";
 
 /**
@@ -16,7 +17,6 @@ async function rows(q: ReturnType<typeof query>) {
   return s.docs.map((d) => d.data() as DocumentData);
 }
 const uniq = (list: DocumentData[], key: string) => [...new Map(list.map((r) => [r[key], r])).values()];
-const chunks = <T,>(a: T[], n = 30) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n));
 
 export type FbProfile = { full_name: string | null; username: string | null; avatar_url: string | null };
 
@@ -44,14 +44,10 @@ export async function fbLoad() {
     mine("groups"),
     mine("group_members"),
   ]);
-  // Meetings I'm invited to, and everyone else invited to them.
-  const rooms = [...new Set(invitesToMe.map((i) => i.room as string))].filter((r) => !meetings.some((m) => m.room === r));
-  const extraMeetings: DocumentData[] = [];
-  const extraInvites: DocumentData[] = [];
-  for (const part of chunks(rooms)) {
-    extraMeetings.push(...(await rows(query(col("meetings"), where(documentId(), "in", part)))));
-    extraInvites.push(...(await rows(query(col("meeting_invites"), where("room", "in", part)))));
-  }
+  // Meetings I'm invited to, and everyone else invited to them: the server checks the invites are real.
+  const shared = invitesToMe.length ? await fbApi<{ meetings: DocumentData[]; invites: DocumentData[] }>("/api/meetings") : { meetings: [], invites: [] };
+  const extraMeetings = shared.meetings.filter((s) => !meetings.some((m) => m.room === s.room));
+  const extraInvites = shared.invites;
   const byNew = (a: DocumentData, b: DocumentData) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? ""));
   return {
     user: { uid, email: user.email ?? null },
@@ -76,12 +72,8 @@ export async function fbInsert(table: string, key: string, list: Record<string, 
 }
 export const fbUpdate = (table: string, id: string, patch: Record<string, unknown>) => updateDoc(doc(fbDb()!, table, id), clean(patch));
 export const fbRemove = (table: string, id: string) => deleteDoc(doc(fbDb()!, table, id));
-export const fbSaveProfile = async (patch: Partial<FbProfile> & Record<string, unknown>) => {
-  const u = await currentFbUser();
-  if (u) await setDoc(doc(fbDb()!, "profiles", u.uid), clean(patch), { merge: true });
-};
 /** Someone on Zora, found by their @username. */
 export async function fbProfileByUsername(username: string) {
-  const r = await rows(query(collection(fbDb()!, "profiles"), where("username", "==", username)));
-  return r[0] ? { id: String(r[0].id ?? ""), full_name: (r[0].full_name as string) ?? null } : null;
+  const { host } = await fbApi<{ host: { id: string; full_name: string | null } | null }>(`/api/booking?host=${encodeURIComponent(username)}`);
+  return host ? { id: host.id, full_name: host.full_name } : null;
 }

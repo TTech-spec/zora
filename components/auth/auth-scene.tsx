@@ -134,6 +134,15 @@ export function AuthScene({
 }
 
 export function SocialButtons({ verb }: { verb: "Sign up" | "Continue" }) {
+  // iPhones only allow a pop-up in the moment of the tap, so what Google sign-in needs is loaded with the
+  // page and the buttons wait for it (6 seconds at most). Loading it on the tap got the first tap blocked.
+  const [ready, setReady] = React.useState(!isFirebaseConfigured);
+  React.useEffect(() => {
+    const done = () => setReady(true);
+    const giveUp = setTimeout(done, 6000);
+    void fbAuth()?.authStateReady().then(done, done);
+    return () => clearTimeout(giveUp);
+  }, []);
   async function oauth(provider: "google" | "apple") {
     if (isFirebaseConfigured) {
       try {
@@ -150,7 +159,8 @@ export function SocialButtons({ verb }: { verb: "Sign up" | "Continue" }) {
         window.location.href = next?.startsWith("/") && !next.startsWith("//") ? next : "/dashboard";
       } catch (e) {
         const code = (e as { code?: string }).code ?? "";
-        if (!/popup-closed|cancelled-popup/.test(code)) toast.error("Couldn’t sign in", { description: code.includes("unauthorized-domain") ? "Add this site’s address in Firebase → Authentication → Settings → Authorized domains." : (e as Error).message });
+        if (code.includes("popup-blocked")) toast("Your browser stopped the sign-in window", { description: "Tap the button once more. If it happens again, allow pop-ups for this site." });
+        else if (!/popup-closed|cancelled-popup/.test(code)) toast.error("Couldn’t sign in", { description: code.includes("unauthorized-domain") ? "Add this site’s address in Firebase → Authentication → Settings → Authorized domains." : (e as Error).message });
       }
       return;
     }
@@ -186,7 +196,7 @@ export function SocialButtons({ verb }: { verb: "Sign up" | "Continue" }) {
   }, []);
   return (
     <div className="grid gap-3 lg:grid-cols-2">
-      <button type="button" onClick={() => oauth("google")} className="pressable flex h-[52px] items-center justify-center gap-2.5 rounded-full border border-[#e7e4f0] bg-white text-[17px] font-bold text-[#1f1d2b] lg:rounded-2xl lg:border lg:border-[#e7e4f0] lg:bg-white lg:text-[15px] lg:text-[#1f1d2b]">
+      <button type="button" disabled={!ready} onClick={() => oauth("google")} className="pressable transition-opacity disabled:opacity-60 flex h-[52px] items-center justify-center gap-2.5 rounded-full border border-[#e7e4f0] bg-white text-[17px] font-bold text-[#1f1d2b] lg:rounded-2xl lg:border lg:border-[#e7e4f0] lg:bg-white lg:text-[15px] lg:text-[#1f1d2b]">
         <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden>
           <path d="M21.6 12.2c0-.7-.1-1.4-.2-2H12v3.8h5.4a4.6 4.6 0 0 1-2 3v2.5h3.2c1.9-1.7 3-4.3 3-7.3Z" fill="#4285F4" />
           <path d="M12 22c2.7 0 5-.9 6.6-2.4l-3.2-2.5c-.9.6-2 1-3.4 1-2.6 0-4.8-1.8-5.6-4.1H3.1v2.6A10 10 0 0 0 12 22Z" fill="#34A853" />
@@ -198,7 +208,7 @@ export function SocialButtons({ verb }: { verb: "Sign up" | "Continue" }) {
           Google
         </span>
       </button>
-      <button type="button" onClick={() => oauth("apple")} className="pressable flex h-[52px] items-center justify-center gap-2.5 rounded-full bg-[#1f1d2b] text-[17px] font-bold text-white lg:rounded-2xl lg:border lg:border-[#e7e4f0] lg:bg-white lg:text-[15px] lg:text-[#1f1d2b]">
+      <button type="button" disabled={!ready} onClick={() => oauth("apple")} className="pressable transition-opacity disabled:opacity-60 flex h-[52px] items-center justify-center gap-2.5 rounded-full bg-[#1f1d2b] text-[17px] font-bold text-white lg:rounded-2xl lg:border lg:border-[#e7e4f0] lg:bg-white lg:text-[15px] lg:text-[#1f1d2b]">
         <svg width="18" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
           <path d="M16.4 12.6c0-2.4 2-3.6 2.1-3.7a4.6 4.6 0 0 0-3.6-2c-1.5-.2-3 .9-3.7.9-.8 0-2-.9-3.2-.9-1.7 0-3.2 1-4 2.4-1.7 3-.4 7.4 1.2 9.8.8 1.2 1.8 2.5 3 2.4 1.2 0 1.7-.8 3.1-.8 1.5 0 1.9.8 3.2.8 1.3 0 2.2-1.2 3-2.4a10 10 0 0 0 1.3-2.8s-2.4-.9-2.4-3.7ZM14 5.4c.7-.8 1.1-1.9 1-3-1 0-2.1.7-2.8 1.5-.6.7-1.2 1.8-1 2.9 1.1 0 2.1-.6 2.8-1.4Z" />
         </svg>

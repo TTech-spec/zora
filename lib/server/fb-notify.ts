@@ -22,7 +22,8 @@ export async function fbCaller(request: Request): Promise<{ uid: string; email: 
   try {
     const t = bearer ? await adminAuth().verifyIdToken(bearer) : await adminAuth().verifySessionCookie((await cookies()).get(SESSION_COOKIE)?.value ?? "");
     const prof = (await adminDb().collection("profiles").doc(t.uid).get()).data() as { full_name?: string } | undefined;
-    return { uid: t.uid, email: t.email?.toLowerCase() ?? null, name: prof?.full_name || (t.name as string | undefined) || t.email?.split("@")[0] || null };
+    // Only an email they have proved is theirs counts: anyone can sign up with someone else's address.
+    return { uid: t.uid, email: t.email_verified ? (t.email?.toLowerCase() ?? null) : null, name: prof?.full_name || (t.name as string | undefined) || t.email?.split("@")[0] || null };
   } catch {
     return null;
   }
@@ -89,7 +90,7 @@ export async function fbWants(uid: string, key: keyof Prefs) {
   return p[key] ?? key !== "joins";
 }
 
-const uidCache = new Map<string, string | null>();
+const uidCache = new Map<string, string>();
 /** The Zora account for an email address, if there is one. */
 export async function fbUidByEmail(email: string | null | undefined) {
   const e = email?.trim().toLowerCase();
@@ -102,9 +103,9 @@ export async function fbUidByEmail(email: string | null | undefined) {
   }
   const uid = await adminAuth()
     .getUserByEmail(e)
-    .then((u) => u.uid)
+    .then((u) => (u.emailVerified ? u.uid : null))
     .catch(() => null);
-  uidCache.set(e, uid);
+  if (uid) uidCache.set(e, uid);
   return uid;
 }
 

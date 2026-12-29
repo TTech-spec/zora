@@ -170,11 +170,16 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true });
   }
   if (b.action === "saveProfile") {
-    const same = await db.collection("profiles").where("username", "==", b.username).limit(2).get();
-    if (same.docs.some((d) => d.id !== me.uid)) return fail("That username is taken", 409);
     const { action: _a, ...patch } = b;
     void _a;
-    await db.collection("profiles").doc(me.uid).set({ id: me.uid, ...patch }, { merge: true });
+    // Checked and saved together, so two people can't take the same username.
+    const free = await db.runTransaction(async (tx) => {
+      const same = await tx.get(db.collection("profiles").where("username", "==", b.username).limit(2));
+      if (same.docs.some((d) => d.id !== me.uid)) return false;
+      tx.set(db.collection("profiles").doc(me.uid), { id: me.uid, ...patch }, { merge: true });
+      return true;
+    });
+    if (!free) return fail("That username is taken", 409);
     return NextResponse.json({ ok: true });
   }
   // The rest change one of the host's own records.

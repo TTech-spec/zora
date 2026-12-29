@@ -7,6 +7,7 @@ import { Check, Copy, Lock, Mic, Send, Volume2, VolumeX, X } from "lucide-react"
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { useRoomData } from "@/components/room/use-room-data";
+import { callPass } from "@/lib/call-store";
 
 /**
  * Private in-call assistant.
@@ -89,7 +90,7 @@ export function transcribeTrack(track: MediaStreamTrack, onText: (text: string) 
         const body = new FormData();
         body.append("audio", new Blob(chunks, { type: rec?.mimeType || mime || "audio/webm" }));
         body.append("lang", (navigator.language || "en").slice(0, 2));
-        fetch("/api/ai/transcribe", { method: "POST", body })
+        fetch("/api/ai/transcribe", { method: "POST", headers: callPass(), body })
           .then((r) => (r.ok ? r.json() : null))
           .then((j: { text?: string } | null) => {
             const text = j?.text?.trim() ?? "";
@@ -220,7 +221,7 @@ type Sug = { id: string; suggestion: string; heads_up: string; trigger?: string;
 type Tab = "live" | "questions" | "people" | "notes";
 
 async function ai(payload: Record<string, unknown>) {
-  const res = await fetch("/api/ai/copilot", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+  const res = await fetch("/api/ai/copilot", { method: "POST", headers: { "Content-Type": "application/json", ...callPass() }, body: JSON.stringify(payload) });
   const j = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(j?.error?.message ?? "The assistant couldn’t answer. Try again.");
   return j;

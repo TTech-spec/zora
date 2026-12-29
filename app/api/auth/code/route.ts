@@ -21,7 +21,16 @@ export async function POST(request: Request) {
   const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
   // A new code replaces the old one. 10 minutes, five tries.
   try {
-    await adminDb().collection("auth_codes").doc(email).set({ hash: hashCode(email, code), expires: Date.now() + 10 * 60_000, tries: 0 });
+    const ref = adminDb().collection("auth_codes").doc(email);
+    // Counted in the database too, so the limit holds across all the servers.
+    const ok = await adminDb().runTransaction(async (tx) => {
+      const now = Date.now();
+      const sent = (((await tx.get(ref)).data()?.sent as number[] | undefined) ?? []).filter((t) => t > now - 15 * 60_000);
+      if (sent.length >= 5) return false;
+      tx.set(ref, { hash: hashCode(email, code), expires: now + 10 * 60_000, tries: 0, sent: [...sent, now] });
+      return true;
+    });
+    if (!ok) return NextResponse.json({ error: "Too many codes asked for. Wait 15 minutes, then try again." }, { status: 429 });
   } catch (e) {
     const m = (e as Error).message ?? "";
     console.error("auth/code: Firestore", m);

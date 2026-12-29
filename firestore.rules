@@ -5,32 +5,34 @@ service cloud.firestore {
   match /databases/{db}/documents {
     function signedIn() { return request.auth != null; }
     function me() { return request.auth.uid; }
-    function myEmail() { return request.auth.token.email != null ? request.auth.token.email.lower() : ''; }
+    // Only an email the person has proved is theirs. Anyone can sign up with someone else's address.
+    function myEmail() { return request.auth.token.email_verified == true && request.auth.token.email != null ? request.auth.token.email.lower() : 'nobody'; }
+    function same(field) { return request.resource.data[field] == resource.data[field]; }
     function owns(field) { return signedIn() && resource.data[field] == me(); }
     function willOwn(field) { return signedIn() && request.resource.data[field] == me(); }
 
     // Sign-in codes: only the server touches these.
     match /auth_codes/{email} { allow read, write: if false; }
 
-    // Profiles: anyone signed in can read a name (to find people by @username); only you write yours.
+    // Profiles are private: names are looked up through the server. Usernames are given out by the
+    // server too, so nobody can take one that's in use.
     match /profiles/{uid} {
-      allow read: if signedIn();
-      allow write: if signedIn() && uid == me();
+      allow read: if signedIn() && uid == me();
+      allow create: if signedIn() && uid == me() && !('username' in request.resource.data);
+      allow update: if signedIn() && uid == me() && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['username']);
     }
 
-    // Meetings: room ids are long and random. The host writes; invited people may only fix the recap.
+    // Meetings: the host's own. Invited people read them, and fix the recap, through /api/meetings.
     match /meetings/{room} {
-      allow read: if signedIn();
+      allow read: if owns('host_id');
       allow create: if willOwn('host_id');
       allow delete: if owns('host_id');
-      allow update: if owns('host_id')
-        || (signedIn() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['decisions', 'agenda']));
+      allow update: if owns('host_id') && same('host_id');
     }
 
     // Invites: the host owns them; the invited person can read and answer their own.
     match /meeting_invites/{id} {
-      // Anyone signed in who has the room id can see who else is invited.
-      allow read: if signedIn();
+      allow read: if owns('owner_id') || (signedIn() && resource.data.email == myEmail());
       allow create: if willOwn('owner_id');
       allow delete: if owns('owner_id');
       allow update: if owns('owner_id')
@@ -41,13 +43,14 @@ service cloud.firestore {
     match /meet_requests/{id} {
       allow read: if owns('from_id') || (signedIn() && resource.data.to_email == myEmail());
       allow create: if willOwn('from_id');
-      allow update, delete: if owns('from_id') || (signedIn() && resource.data.to_email == myEmail());
+      allow update: if (owns('from_id') || (signedIn() && resource.data.to_email == myEmail())) && same('from_id');
+      allow delete: if owns('from_id') || (signedIn() && resource.data.to_email == myEmail());
     }
 
     match /items/{id} {
       allow read: if owns('owner_id') || (signedIn() && resource.data.assignee_email == myEmail());
       allow create: if willOwn('owner_id');
-      allow update: if owns('owner_id') || (signedIn() && resource.data.assignee_email == myEmail());
+      allow update: if (owns('owner_id') || (signedIn() && resource.data.assignee_email == myEmail())) && same('owner_id');
       allow delete: if owns('owner_id');
     }
 
@@ -76,6 +79,7 @@ service cloud.firestore {
     // Server only: phone alert devices and app keys.
     match /push_subscriptions/{id} { allow read, write: if false; }
     match /app_config/{id} { allow read, write: if false; }
+    match /calendar_links/{uid} { allow read, write: if false; }
 
     // Bookings, booking types, working hours and the waiting room: only the server touches these.
     match /event_types/{id} { allow read, write: if false; }

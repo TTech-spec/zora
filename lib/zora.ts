@@ -5,6 +5,7 @@ import { getSupabase } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { loadTeams } from "@/lib/team";
 import { isFirebaseConfigured } from "@/lib/firebase/config";
+import { fbApi } from "@/lib/firebase/api";
 import { fbInsert, fbLoad, fbProfileByUsername, fbRemove, fbUpdate } from "@/lib/firebase/store";
 
 /** Firebase: tell the server what was saved, so it alerts the people it concerns. */
@@ -421,8 +422,10 @@ export async function updateMeeting(room: string, patch: Partial<Meeting>) {
   const m = state.meetings.find((x) => x.room === room);
   const keys = Object.keys(patch);
   // Invited people can fix the recap (decisions and which topics were covered) but nothing else.
-  if (!state.demo && !isFirebaseConfigured && m && m.host_id !== state.me?.id && keys.length > 0 && keys.every((k) => k === "decisions" || k === "agenda")) {
-    const { error } = await getSupabase()!.rpc("save_recap", { p_room: room, p_decisions: patch.decisions ?? null, p_agenda: patch.agenda ?? null });
+  if (!state.demo && m && m.host_id !== state.me?.id && keys.length > 0 && keys.every((k) => k === "decisions" || k === "agenda")) {
+    const { error } = isFirebaseConfigured
+      ? await fbApi("/api/meetings", { room, decisions: patch.decisions, agenda: patch.agenda }).then(() => ({ error: null }), (e: Error) => ({ error: e }))
+      : await getSupabase()!.rpc("save_recap", { p_room: room, p_decisions: patch.decisions ?? null, p_agenda: patch.agenda ?? null });
     if (error) {
       dbError("save the recap", error);
       throw new Error(error.message);

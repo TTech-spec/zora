@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
-import { currentUser } from "@/lib/server/auth";
-import { isSupabaseConfigured } from "@/lib/supabase/config";
-import { clientIp, rateLimit } from "@/lib/server/security";
+import { aiCaller } from "@/lib/server/ai-caller";
+import { rateLimit } from "@/lib/server/security";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -27,9 +26,9 @@ export async function GET() {
 export async function POST(request: Request) {
   const key = groqKey();
   if (!key) return NextResponse.json({ error: { code: "not_configured", message: "Speech-to-text isn’t switched on yet." } }, { status: 503 });
-  const { user } = await currentUser();
-  // Guests in a call have no account; they are limited by address instead.
-  const who = user?.id ?? (isSupabaseConfigured ? `guest:${clientIp(request)}` : clientIp(request));
+  // Guests in a call have no account: the pass that let them into the call counts instead.
+  const who = await aiCaller(request, { inCall: true });
+  if (!who) return NextResponse.json({ error: { code: "unauthorized", message: "Join a call or log in first." } }, { status: 401 });
   const rl = rateLimit(`stt:${who}`, 8, 60_000); // a 20-second piece every few seconds at most
   if (!rl.ok) return NextResponse.json({ error: { code: "rate_limited", message: "Too fast" } }, { status: 429 });
 

@@ -13,6 +13,8 @@ const set = (p: Partial<State>) => {
 };
 
 export const startCall = (c: LiveCall) => set({ live: c, minimised: false });
+/** Shows the server that this device is in a call, so guests without an account can use the call's notes. */
+export const callPass = (): Record<string, string> => (state.live ? { "X-Zora-Call": state.live.token } : {});
 export const endCall = () => set({ live: null, minimised: false });
 export const minimiseCall = () => set({ minimised: true });
 export const restoreCall = () => set({ minimised: false });

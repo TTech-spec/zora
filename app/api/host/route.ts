@@ -17,7 +17,7 @@ async function ownRooms(owner: string, rooms: string[]) {
   return snaps.filter((s) => s.data()?.host_id === owner).map((s) => s.id);
 }
 
-/** The host's own records on Firebase: attendance, scorecards, messages sent. GET ?get=attendance&rooms=a,b | scorecards | messages */
+/** The host's own records on Firebase: meetings, attendance, scorecards, messages sent. GET ?get=attendance&rooms=a,b | scorecards | messages */
 export async function GET(request: Request) {
   if (!isFirebaseAdminConfigured) return fail("not_configured", 503);
   const h = await fbHost(request);
@@ -31,6 +31,7 @@ export async function GET(request: Request) {
     for (let i = 0; i < rooms.length; i += 30) rows.push(...(await db.collection("attendance").where("room", "in", rooms.slice(i, i + 30)).get()).docs.map((d) => d.data()));
     return NextResponse.json({ rows: rows.sort((a, b) => String(a.joined_at).localeCompare(String(b.joined_at))) }, noStore);
   }
+  if (get === "meetings") return NextResponse.json({ rows: (await db.collection("meetings").where("host_id", "==", h.owner).get()).docs.map((d) => d.data()).sort(newest).slice(0, 50) }, noStore);
   if (get === "scorecards") return NextResponse.json({ rows: (await db.collection("scorecards").where("host_id", "==", h.owner).get()).docs.map((d) => d.data()).sort(newest).slice(0, 100) }, noStore);
   if (get === "messages") return NextResponse.json({ rows: (await db.collection("messages_sent").where("host_id", "==", h.owner).get()).docs.map((d) => d.data()).sort(newest).slice(0, 5) }, noStore);
   return fail("Bad request");
