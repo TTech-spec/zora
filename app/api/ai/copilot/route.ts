@@ -50,7 +50,7 @@ export async function POST(request: Request) {
     const text = await askClaude(
       `${RULES}\n\n${TASKS[task](mode)}`,
       `Me: ${me}\nMode: ${mode}\n\nTranscript (oldest first):\n${transcript || "(nothing said yet)"}${question ? `\n\nUser's private question: ${question}` : ""}`,
-      task === "summary" ? 700 : 350
+      task === "summary" ? 1500 : 600
     );
     if (task === "suggest" || task === "people") {
       const m = text.match(/\{[\s\S]*\}/);

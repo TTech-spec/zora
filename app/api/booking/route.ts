@@ -15,6 +15,11 @@ function localParts(at: Date, tz: string) {
   const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23", weekday: "long" }).formatToParts(at).map((x) => [x.type, x.value]));
   return { ymd: `${p.year}-${p.month}-${p.day}`, day: p.weekday, mins: Number(p.hour) * 60 + Number(p.minute) };
 }
+/** A booking's call follows the booking: cancelled together, and back on if the host un-cancels it. */
+async function syncMeeting(bookingId: string, cancelled: boolean) {
+  const ref = adminDb().collection("meetings").doc(bookingId);
+  if ((await ref.get()).exists) await ref.update({ cancelled_at: cancelled ? new Date().toISOString() : null });
+}
 const byCreated = (a: Doc, b: Doc) => String(a.created_at ?? "").localeCompare(String(b.created_at ?? ""));
 
 /**
@@ -116,7 +121,10 @@ export async function POST(request: Request) {
       await db.runTransaction(async (tx) => {
         const taken = await tx.get(db.collection("bookings").where("host_id", "==", host));
         const seats = et.kind === "group" ? Number(et.capacity) || 1 : 1;
-        const clash = taken.docs.map((x) => x.data()).filter((x) => x.status !== "cancelled" && Date.parse(x.start_at) < +end && Date.parse(x.end_at) > +start);
+        // The breathing room the host asked for around what's already booked (same rule as the booking page).
+        const from = +start - (Number(et.buffer_before) || 0) * 60000;
+        const to = +end + (Number(et.buffer_after) || 0) * 60000;
+        const clash = taken.docs.map((x) => x.data()).filter((x) => x.status !== "cancelled" && Date.parse(x.start_at) < to && Date.parse(x.end_at) > from);
         const sameSlot = clash.filter((x) => x.event_type_id === b.eventTypeId && Date.parse(x.start_at) === +start).length;
         if (clash.length > sameSlot || sameSlot >= seats) throw new Error("taken");
         tx.set(ref, {
@@ -135,6 +143,7 @@ export async function POST(request: Request) {
     const x = (await ref.get()).data();
     if (!x || x.invitee_email !== b.email.toLowerCase() || x.status === "cancelled" || Date.parse(x.start_at) <= Date.now()) return fail("Booking not found, already cancelled, or already started", 404);
     await ref.update({ status: "cancelled" });
+    await syncMeeting(b.id, true);
     return NextResponse.json({ ok: true });
   }
 
@@ -173,7 +182,10 @@ export async function POST(request: Request) {
   const cur = (await ref.get()).data();
   if (!cur || (cur.owner_id ?? cur.host_id) !== me.uid) return fail("Not found", 404);
   if (b.action === "setActive") await ref.update({ is_active: b.active });
-  else if (b.action === "setStatus") await ref.update({ status: b.status });
+  else if (b.action === "setStatus") {
+    await ref.update({ status: b.status });
+    if (b.status === "cancelled" || cur.status === "cancelled") await syncMeeting(b.id, b.status === "cancelled");
+  }
   else await ref.update({ whatsapp_sent_at: now });
   return NextResponse.json({ ok: true });
 }

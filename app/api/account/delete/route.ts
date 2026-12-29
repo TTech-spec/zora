@@ -20,7 +20,7 @@ export async function POST(request: Request) {
     const db = adminDb();
     // Everything this person owns, by the field that names them.
     const owned: [string, string][] = [["event_types", "owner_id"], ["bookings", "host_id"], ["meetings", "host_id"], ["meeting_invites", "owner_id"], ["meet_requests", "from_id"], ["items", "owner_id"], ["contacts", "owner_id"], ["groups", "owner_id"], ["notifications", "user_id"], ["push_subscriptions", "user_id"], ["team_members", "owner_id"], ["team_members", "member_id"], ["scorecards", "host_id"], ["messages_sent", "host_id"]];
-    const refs = [db.collection("profiles").doc(me.uid), db.collection("availability").doc(me.uid), db.collection("avatars").doc(me.uid)];
+    const refs = [db.collection("profiles").doc(me.uid), db.collection("availability").doc(me.uid), db.collection("avatars").doc(me.uid), db.collection("calendar_links").doc(me.uid)];
     for (const [col, field] of owned) refs.push(...(await db.collection(col).where(field, "==", me.uid).get()).docs.map((d) => d.ref));
     for (let i = 0; i < refs.length; i += 400) {
       const batch = db.batch();

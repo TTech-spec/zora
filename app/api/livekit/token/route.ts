@@ -5,6 +5,7 @@ import { getServerSupabase } from "@/lib/supabase/server";
 import { isFirebaseConfigured } from "@/lib/firebase/config";
 import { adminDb, isFirebaseAdminConfigured } from "@/lib/firebase/admin";
 import { fbRoomRole } from "@/lib/server/fb-room";
+import { FieldValue } from "firebase-admin/firestore";
 
 /**
  * Issues a short-lived LiveKit token for one room. The API secret never reaches the browser.
@@ -27,6 +28,7 @@ export async function GET(request: Request) {
   // host / cohost come straight in; everyone else needs an admitted join request.
   let role: "host" | "cohost" | null = null;
   let uid: string | null = null;
+  const identity = `${name.replace(/\s+/g, "-").toLowerCase()}-${crypto.randomUUID().slice(0, 8)}`;
   const supabase = isFirebaseConfigured ? null : await getServerSupabase();
   if (isFirebaseConfigured) {
     if (!isFirebaseAdminConfigured) return NextResponse.json({ error: { code: "not_configured", message: "Calls need the Firebase server key in Vercel." } }, { status: 503 });
@@ -37,11 +39,14 @@ export async function GET(request: Request) {
     if (!r.meeting) return NextResponse.json({ error: { code: "bad_room", message: "This meeting link isn’t valid. Ask the host for the right link." } }, { status: 404 });
     if (!role) {
       if (!requestId) return NextResponse.json({ error: { code: "needs_request", message: "Ask the host to let you in." } }, { status: 403 });
-      const jr = (await adminDb().collection("join_requests").doc(requestId).get()).data() as { room?: string; status?: string } | undefined;
+      const jrRef = adminDb().collection("join_requests").doc(requestId);
+      const jr = (await jrRef.get()).data() as { room?: string; status?: string } | undefined;
       const status = jr?.room === room ? jr.status : null;
       if (status !== "admitted") {
         return NextResponse.json({ error: { code: status === "rejected" ? "rejected" : "waiting", message: status === "rejected" ? "The host didn’t let you in." : "Waiting for the host." } }, { status: 403 });
       }
+      // Remembered so that removing this person from the call also takes back their permission to join.
+      await jrRef.update({ identities: FieldValue.arrayUnion(identity) });
     }
   } else if (supabase) {
     const [{ data: host }, { data: auth }, { data: myRole }] = await Promise.all([
@@ -67,7 +72,7 @@ export async function GET(request: Request) {
   const isHost = role === "host";
 
   const at = new AccessToken(key, secret, {
-    identity: `${name.replace(/\s+/g, "-").toLowerCase()}-${crypto.randomUUID().slice(0, 8)}`,
+    identity,
     name,
     ttl: "2h",
     metadata: JSON.stringify({ host: isHost, role, uid }),

@@ -43,7 +43,7 @@ export async function POST(request: Request) {
       ? `Meeting: ${title ?? "untitled"}\nLength: ${minutes ?? 30} minutes\n\nWhat it is for:\n${text}`
       : `Today: ${today}\nMeeting: ${title ?? "untitled"}\nMe: ${people?.[0] ?? "the host"}\nPeople: ${(people ?? []).join(", ") || "unknown"}\nAgenda: ${(agenda ?? []).join("; ") || "none"}\n\nNotes (oldest first):\n${text}`;
   try {
-    const raw = await askAI(SYSTEM[task], input, task === "agenda" ? 400 : 900);
+    const raw = await askAI(SYSTEM[task], input, task === "agenda" ? 600 : 2500);
     const json = JSON.parse(raw.match(/\{[\s\S]*\}/)?.[0] ?? "");
     if (task === "agenda") {
       const topics = z.array(z.object({ title: z.string().min(1).max(80), mins: z.coerce.number().min(5).max(240) })).max(8).parse(json.topics);

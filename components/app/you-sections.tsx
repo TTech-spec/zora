@@ -4,6 +4,8 @@ import Link from "next/link";
 import { CalendarDays, Landmark, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { useZora } from "@/lib/zora";
+import { fbApi } from "@/lib/firebase/api";
+import { currentFbUser } from "@/lib/firebase/client";
 import { Switch } from "@/components/ui/switch";
 import { PersonAvatar } from "@/components/app/zora";
 import { cardCls } from "@/components/app/contact-card";
@@ -58,24 +60,58 @@ export function RecordingSettings() {
   );
 }
 
-/** Flow 9 step 7: each calendar has two switches. */
+/** Flow 9 step 7: connect your own calendar, so busy times can't be booked. */
 export function CalendarSettings() {
-  const [cals, setCals] = React.useState<{ id: string; name: string; clashes: boolean; add: boolean }[]>([]);
-  React.useEffect(() => { try { setCals(JSON.parse(localStorage.getItem("zora:calendars") || "[]")); } catch {} }, []);
-  const save = (n: typeof cals) => { setCals(n); try { localStorage.setItem("zora:calendars", JSON.stringify(n)); } catch {} };
-  return (
-    <>
-      {cals.map((c) => (
-        <div key={c.id} className={`${cardCls} mb-3 overflow-hidden`}>
-          <div className={`${row} font-semibold`}><CalendarDays className="size-5 text-[#4546d6]" /><span className="flex-1 text-[15px]">{c.name}</span></div>
-          <SwitchRow label="Check for clashes" on={c.clashes} set={(v) => save(cals.map((x) => (x.id === c.id ? { ...x, clashes: v } : x)))} />
-          <SwitchRow label="Add my Zora meetings" on={c.add} set={(v) => save(cals.map((x) => (x.id === c.id ? { ...x, add: v } : x)))} />
+  type State = { connected: boolean; site: string | null; busyNext14Days?: number };
+  const [cal, setCal] = React.useState<State | null>(null);
+  const [failed, setFailed] = React.useState(false);
+  const [url, setUrl] = React.useState("");
+  const [error, setError] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const load = React.useCallback(() => {
+    setFailed(false);
+    currentFbUser().then(() => fbApi<State>("/api/calendar/connect")).then(setCal).catch(() => setFailed(true));
+  }, []);
+  React.useEffect(load, [load]);
+  async function save(next: string | null) {
+    setBusy(true);
+    setError("");
+    try {
+      const r = await fbApi<State>("/api/calendar/connect", { url: next });
+      setCal(r);
+      setUrl("");
+      toast.success(r.connected ? "Calendar connected" : "Calendar disconnected");
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    setBusy(false);
+  }
+  if (failed) return <button onClick={load} className={`${cardCls} ${row} text-[#5b5cf0]`}>Couldn’t load your calendar. Tap to try again.</button>;
+  if (!cal) return <div className={`${cardCls} h-[56px] animate-pulse`} aria-label="Loading" />;
+  if (cal.connected)
+    return (
+      <>
+        <div className={`${cardCls} overflow-hidden`}>
+          <div className={row}>
+            <CalendarDays className="size-5 text-[#4546d6]" />
+            <span className="min-w-0 flex-1 py-3"><span className="block text-[15px] font-semibold">Connected</span><span className="block truncate text-[13px] text-[#6f6b80]">{cal.site}{cal.busyNext14Days !== undefined && ` · ${cal.busyNext14Days} busy ${cal.busyNext14Days === 1 ? "time" : "times"} in the next 2 weeks`}</span></span>
+          </div>
+          <button disabled={busy} onClick={() => save(null)} className={`${row} text-[15px] text-[#e5484d] disabled:opacity-50`}>{busy ? "Disconnecting…" : "Disconnect"}</button>
         </div>
-      ))}
-      <div className={`${cardCls} overflow-hidden`}>
-        <button onClick={() => toast("Connecting a calendar opens the provider’s sign-in once the server work is done.")} className={`${row} text-[#5b5cf0]`}><Plus className="size-4" /> Connect a calendar</button>
+        {error && <p role="alert" className="mt-3 px-1 text-[13px] text-[#e5484d]">{error}</p>}
+        <p className="mt-3 px-1 text-[13px] text-[#6f6b80]">Times you’re busy there don’t show on your booking page. People never see what you’re doing. Changes can take a few minutes to show.</p>
+      </>
+    );
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); if (url.trim()) void save(url); }}>
+      <div className={`${cardCls} p-4`}>
+        <label htmlFor="ics" className="block text-[15px] font-semibold">Your calendar’s secret address</label>
+        <input id="ics" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://… .ics" inputMode="url" autoComplete="off" autoCapitalize="none" spellCheck={false} aria-invalid={!!error} aria-describedby={error ? "ics-err" : undefined} className="mt-2 h-12 w-full rounded-2xl border border-[#e3e0ec] bg-white px-4 text-base outline-none focus-visible:ring-2 focus-visible:ring-[#5b5cf0]" />
+        {error && <p id="ics-err" role="alert" className="mt-2 text-[13px] text-[#e5484d]">{error}</p>}
+        <button disabled={busy || !url.trim()} className="mt-3 h-12 w-full rounded-full bg-brand text-base font-semibold text-white disabled:opacity-50">{busy ? "Checking…" : "Connect calendar"}</button>
       </div>
-    </>
+      <p className="mt-3 px-1 text-[13px] text-[#6f6b80]"><b>Google:</b> on a computer, open Google Calendar → Settings → pick your calendar → Integrate calendar → copy “Secret address in iCal format”. <b>Outlook:</b> Settings → Shared calendars → Publish a calendar → copy the ICS link.</p>
+    </form>
   );
 }
 

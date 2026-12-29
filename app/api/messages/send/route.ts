@@ -20,6 +20,7 @@ export async function POST(request: Request) {
   const { supabase, user: sbUser } = isFirebaseConfigured ? { supabase: null, user: null } : await currentUser();
   const user = fb ? { id: fb.owner } : sbUser;
   if ((!supabase && !fb) || !user) return NextResponse.json({ error: { code: "unauthorized", message: "Log in to send messages" } }, { status: 401 });
+  if (fb?.role === "helper") return NextResponse.json({ error: { code: "forbidden", message: "Helpers can see bookings but not message people." } }, { status: 403 });
   const rl = rateLimit(`broadcast:${user.id}`, 5, 60 * 60_000);
   if (!rl.ok) return NextResponse.json({ error: { code: "rate_limited", message: `You’ve sent a lot of messages. Try again in ${Math.ceil(rl.retryAfter / 60)} min.` } }, { status: 429 });
   const parsed = body.safeParse(await request.json());

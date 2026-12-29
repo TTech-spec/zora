@@ -120,8 +120,10 @@ async function firebaseReminders() {
     .limit(300)
     .get();
   for (const d of soon.docs) {
-    const m = d.data() as { title?: string; host_id?: string; scheduled_for: string; ended_at?: string | null; cancelled_at?: string | null; alerted_for?: string | null };
+    const m = d.data() as { title?: string; host_id?: string; scheduled_for: string; ended_at?: string | null; cancelled_at?: string | null; alerted_for?: string | null; booking_id?: string | null };
     if (m.ended_at || m.cancelled_at || m.alerted_for === m.scheduled_for) continue;
+    // A cancelled booking has no call to remind anyone about.
+    if (m.booking_id && (await db.collection("bookings").doc(m.booking_id).get()).data()?.status === "cancelled") continue;
     await d.ref.update({ alerted_for: m.scheduled_for }); // first, so a slow run never sends twice
     const mins = Math.max(0, Math.round((Date.parse(m.scheduled_for) - now) / 60e3));
     const label = mins <= 1 ? "is starting now" : `starts in ${mins} minutes`;

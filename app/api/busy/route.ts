@@ -13,13 +13,13 @@ export async function GET(request: Request) {
   if (!/^[0-9a-zA-Z-]{20,40}$/.test(host) || isNaN(+from) || isNaN(+to) || +to - +from > 121 * 864e5) return NextResponse.json({ busy: [] }, { status: 400 });
   if (isFirebaseConfigured) {
     if (!isFirebaseAdminConfigured) return NextResponse.json({ busy: [] });
-    const [taken, prof] = await Promise.all([adminDb().collection("bookings").where("host_id", "==", host).get(), adminDb().collection("profiles").doc(host).get()]);
+    const [taken, link] = await Promise.all([adminDb().collection("bookings").where("host_id", "==", host).get(), adminDb().collection("calendar_links").doc(host).get()]);
     const busy = taken.docs
       .map((d) => d.data())
       .filter((b) => b.status !== "cancelled" && Date.parse(b.end_at) > +from && Date.parse(b.start_at) < +to)
       .map((b) => ({ start: Date.parse(b.start_at), end: Date.parse(b.end_at) }));
     let calendar = "none";
-    const ics = prof.data()?.calendar_ics_url as string | undefined;
+    const ics = link.data()?.url as string | undefined;
     if (ics) {
       try {
         busy.push(...(await calendarBusy(ics, from, to)));

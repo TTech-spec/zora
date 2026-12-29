@@ -24,6 +24,7 @@ import { useBookings, useSession } from "@/lib/data";
 import { getSupabase } from "@/lib/supabase/client";
 import { isFirebaseConfigured } from "@/lib/firebase/config";
 import { fbApi } from "@/lib/firebase/api";
+import { useWorkspace } from "@/lib/team";
 
 const channels = [
   { id: "whatsapp", label: "WhatsApp", icon: MessageCircle, cost: 1 },
@@ -52,6 +53,7 @@ const variables = ["{{invitee_name}}", "{{start_time}}", "{{join_link}}"];
 export default function MessagesPage() {
   const { profile, user } = useSession();
   const org = profile?.full_name || "You";
+  const ws = useWorkspace(user);
   const { rows: bookings } = useBookings();
   const [history, setHistory] = React.useState<Sent[]>([]);
   const loadHistory = React.useCallback(() => {
@@ -89,23 +91,29 @@ export default function MessagesPage() {
     form.setValue("body", cur.slice(0, pos) + token + cur.slice(pos), { shouldValidate: true });
   }
 
+  if (ws.role === "helper")
+    return (
+      <div className="mx-auto max-w-2xl lg:mx-0">
+        <PageHeader title="Messages" description="Send a note to the people who book you" />
+        <p className="text-[15px] leading-snug text-ink-muted">Helpers can see bookings but not message people. Ask {ws.team?.owner_name ?? "the owner"} to make you a Host if you need to send messages.</p>
+      </div>
+    );
+
   return (
     <div className="mx-auto flex min-h-[calc(100dvh-3rem)] max-w-2xl flex-col lg:mx-0 lg:min-h-0">
       <PageHeader title="Messages" description="Send a note to the people who book you" />
       <Form {...form}>
         <form
           onSubmit={form.handleSubmit(async (vals) => {
-            const res = await fetch("/api/messages/send", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ audience: vals.audience, channels: vals.channels, subject: vals.subject || undefined, body: vals.body }),
-            });
-            const out = await res.json().catch(() => ({}));
-            if (!res.ok) {
-              toast.error(res.status === 401 ? "Log in to send messages" : "Couldn’t send", { description: out?.error?.message });
+            let out: { recipients: number; delivered: number; skippedChannels?: string[] };
+            try {
+              // Sent from the workspace on screen, so it reaches the people counted above.
+              out = await fbApi("/api/messages/send", { audience: vals.audience, channels: vals.channels, subject: vals.subject || undefined, body: vals.body });
+            } catch (e) {
+              toast.error("Couldn’t send", { description: (e as Error).message });
               return;
             }
-            const skipped = (out.skippedChannels as string[] | undefined)?.length ? ` Not set up yet: ${out.skippedChannels.join(", ")}.` : "";
+            const skipped = out.skippedChannels?.length ? ` Not set up yet: ${out.skippedChannels.join(", ")}.` : "";
             toast.success(`Sent to ${out.delivered} of ${out.recipients} people`, { description: skipped || undefined });
             form.reset({ ...vals, body: "" });
             loadHistory();

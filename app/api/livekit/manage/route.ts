@@ -6,6 +6,7 @@ import { getServerSupabase } from "@/lib/supabase/server";
 import { isFirebaseConfigured } from "@/lib/firebase/config";
 import { FieldValue } from "firebase-admin/firestore";
 import { fbRoomRole } from "@/lib/server/fb-room";
+import { adminDb } from "@/lib/firebase/admin";
 
 const body = z.object({
   room: z.string().regex(/^[a-zA-Z0-9_-]{3,80}$/),
@@ -64,6 +65,15 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true });
     }
     if (action === "remove") {
+      if (fb) {
+        // Take back their permission first, so they have to ask again to come in.
+        const asked = adminDb().collection("join_requests");
+        const [byIdentity, byAccount] = await Promise.all([asked.where("identities", "array-contains", identity).get(), tm.uid ? asked.where("uid", "==", tm.uid).get() : null]);
+        const theirs = [...byIdentity.docs, ...(byAccount?.docs ?? [])].filter((d) => d.data().room === room && d.data().status === "admitted");
+        await Promise.all(theirs.map((d) => d.ref.update({ status: "removed" })));
+        if (tm.role === "cohost" && tm.uid) await fb.ref.update({ cohosts: FieldValue.arrayRemove(tm.uid) });
+      }
+      // LiveKit also cancels the pass they joined with.
       await svc.removeParticipant(room, identity);
       return NextResponse.json({ ok: true });
     }

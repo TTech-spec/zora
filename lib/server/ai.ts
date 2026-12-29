@@ -100,14 +100,17 @@ async function askOpenRouter(system: string, user: string, maxTokens: number): P
   throw new Error(/unavailable for free|credit|402/i.test(last) ? "The free AI models are unavailable right now. Try again later." : last);
 }
 
-/** One short AI call: Claude if configured, else OpenRouter. */
+/** Claude thinks before it writes, and that counts towards its limit. This leaves room for both. */
+const THINKING_ROOM = 6000;
+
+/** One short AI call: Claude if configured, else OpenRouter. `maxTokens` is the room for the answer itself. */
 export async function askAI(system: string, user: string, maxTokens = 1024): Promise<string> {
   const provider = aiProvider();
   if (provider === "openrouter") return askOpenRouter(system, user, maxTokens);
   client ??= new Anthropic();
   const response = await client.beta.messages.create({
     model: "claude-opus-5-5",
-    max_tokens: maxTokens,
+    max_tokens: maxTokens + THINKING_ROOM,
     betas: ["server-side-fallback-2026-07-01"],
     fallbacks: "default",
     output_config: { effort: "low" },
@@ -115,10 +118,12 @@ export async function askAI(system: string, user: string, maxTokens = 1024): Pro
     messages: [{ role: "user", content: user }],
   });
   if (response.stop_reason === "refusal") throw new Error("Claude declined this request.");
-  return response.content
+  const text = response.content
     .flatMap((b) => (b.type === "text" ? [b.text] : []))
     .join("")
     .trim();
+  if (!text) throw new Error("The AI didn’t return an answer. Try again.");
+  return text;
 }
 
 /** Kept for existing callers. */
