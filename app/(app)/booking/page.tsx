@@ -8,6 +8,7 @@ import { useAvailability, useBookings, useEventTypes, useSession } from "@/lib/d
 import { Sheet } from "@/components/app/meeting-views";
 import { cardCls } from "@/components/app/contact-card";
 import { fmtDay, fmtTime } from "@/lib/zora";
+import Loading from "@/app/(app)/loading";
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const TYPE_COLOURS = ["#5b5cf0", "#e5484d", "#f08c00", "#2f9e44", "#1c7ed6", "#ae3ec9", "#0ca678", "#d6336c", "#495057"];
@@ -31,7 +32,7 @@ function Row({ icon, label, value, onClick, href }: { icon: React.ReactNode; lab
 export default function BookingTab() {
   const router = useRouter();
   const { rows: types, loading } = useEventTypes();
-  const { rows: bookings } = useBookings();
+  const { rows: bookings, loading: bookingsLoading } = useBookings();
   const { profile } = useSession();
   const availability = useAvailability();
   const handle = profile?.username ?? "";
@@ -51,11 +52,14 @@ export default function BookingTab() {
   const hours = open.length ? `${open[0].slice(0, 3)}${open.length > 1 ? `–${open[open.length - 1].slice(0, 3)}` : ""}` : "Mon–Fri, 9–5";
   const daysOff = (availability.daysOff ?? []).length;
 
+  // Until we know whether there are booking types, show neither screen: one used to flash before the other.
+  if (loading) return <div className="mx-auto w-full max-w-[430px] lg:mx-0 lg:max-w-2xl"><Loading /></div>;
+
   return (
     <div className="mx-auto w-full max-w-[430px] lg:mx-0 lg:max-w-2xl">
       <h1 className="text-[26px] leading-[32px] font-bold tracking-[-0.6px]">Booking</h1>
 
-      {!loading && types.length === 0 ? (
+      {types.length === 0 ? (
         // Step 4: first time. Nothing is made for you.
         <div className={`${cardCls} mt-4 p-5 text-center`}>
           <Ticket className="mx-auto size-8 text-[#5b5cf0]" />
@@ -83,7 +87,7 @@ export default function BookingTab() {
           )}
 
           <div className={`${cardCls} mt-3 overflow-hidden`}>
-            <Row icon={<CalendarDays />} label="Bookings" value={next ? `${next.name.split(" ")[0]} · ${fmtDay(next.start)}, ${fmtTime(next.start)}` : "None coming"} href="/bookings" />
+            <Row icon={<CalendarDays />} label="Bookings" value={next ? `${next.name.split(" ")[0]} · ${fmtDay(next.start)}, ${fmtTime(next.start)}` : bookingsLoading ? undefined : "None coming"} href="/bookings" />
           </div>
 
           <h2 className="mt-6 mb-2 text-[13px] font-semibold text-[#6f6b80]">Booking types</h2>
@@ -104,8 +108,8 @@ export default function BookingTab() {
 
           <h2 className="mt-6 mb-2 text-[13px] font-semibold text-[#6f6b80]">Availability</h2>
           <div className={`${cardCls} overflow-hidden`}>
-            <Row icon={<Clock />} label="Hours" value={hours} href="/availability" />
-            <Row icon={<CalendarOff />} label="Days off" value={daysOff ? `${daysOff} coming` : "None"} href="/availability#days-off" />
+            <Row icon={<Clock />} label="Hours" value={availability.loading ? undefined : hours} href="/availability" />
+            <Row icon={<CalendarOff />} label="Days off" value={availability.loading ? undefined : daysOff ? `${daysOff} coming` : "None"} href="/availability#days-off" />
             <Row icon={<Gauge />} label="Daily limit" value={limit === "No limit" ? limit : `${limit} a day`} onClick={() => setLimitOpen(true)} />
             <Row icon={<CalendarDays />} label="Calendars" href="/settings/calendars" />
           </div>

@@ -1,4 +1,5 @@
 "use client";
+import Loading from "@/app/(app)/loading";
 import { useBack } from "@/lib/nav";
 import * as React from "react";
 import Link from "next/link";
@@ -24,6 +25,7 @@ export default function BookingLinksPage() {
   const copy = (path: string, what = "Link copied") => navigator.clipboard.writeText(`${window.location.origin}${path}`).then(() => toast.success(what));
   const open = DAYS.filter((d) => (availability.weekly[d] ?? []).length > 0);
   const hours = open.length ? `${open[0].slice(0, 3)}${open.length > 1 ? `–${open[open.length - 1].slice(0, 3)}` : ""}` : "No hours set";
+  if (loading || availability.loading) return <div className="mx-auto w-full max-w-[430px] lg:mx-0 lg:max-w-2xl"><Loading /></div>;
   const main = eventTypes.find((e) => e.active) ?? eventTypes[0];
 
   return (

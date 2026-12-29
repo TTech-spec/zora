@@ -19,7 +19,7 @@ type Req = { key: string; href: string; lead: string; under: string; at: number;
 export default function RequestsPage() {
   const back = useBack("/dashboard");
   const z = useZora();
-  const { rows: bookings } = useBookings();
+  const { rows: bookings, loading } = useBookings();
   const { rows: types } = useEventTypes();
   const me = z.me;
   const [now] = React.useState(() => Date.now());
@@ -46,7 +46,9 @@ export default function RequestsPage() {
     <div className="mx-auto w-full max-w-[430px] lg:mx-0 lg:max-w-2xl">
       <button onClick={back} aria-label="Back" className="glass grid size-11 place-items-center rounded-full lg:hidden"><ZIcon name="back" /></button>
       <h1 className="mt-5 text-[26px] leading-[32px] font-bold tracking-[-0.6px] lg:mt-0">Requests</h1>
-      {list.length === 0 ? (
+      {list.length === 0 && (loading || z.loading) ? (
+        <div className="mt-4 min-h-[68px]" aria-busy />
+      ) : list.length === 0 ? (
         <p className="mt-4 text-[15px] text-[#6f6b80]">Nothing is waiting on you.</p>
       ) : (
         <div className={`${cardCls} mt-4 overflow-hidden`}>

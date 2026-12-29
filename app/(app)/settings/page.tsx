@@ -65,8 +65,8 @@ export default function YouPage() {
   async function signOut() {
     await getSupabase()?.auth.signOut();
     await fbSignOut();
-    router.push("/start");
-    router.refresh();
+    // A full load, not a page change: nothing of yours stays in memory for the next person.
+    window.location.replace("/start");
   }
 
   return (
@@ -92,8 +92,8 @@ export default function YouPage() {
 
       <h2 className="mt-6 mb-2 text-[13px] font-semibold text-[#6f6b80]">Your time and money</h2>
       <div className={`${cardCls} overflow-hidden`}>
-        <Row icon={<Clock />} label="Hours" value={hours} href="/availability" />
-        <Row icon={<CalendarOff />} label="Days off" value={daysOff ? `${daysOff} coming` : "None"} href="/availability#days-off" />
+        <Row icon={<Clock />} label="Hours" value={availability.loading ? undefined : hours} href="/availability" />
+        <Row icon={<CalendarOff />} label="Days off" value={availability.loading ? undefined : daysOff ? `${daysOff} coming` : "None"} href="/availability#days-off" />
         <Row icon={<CalendarDays />} label="Calendars" href="/settings/calendars" />
         <Row icon={<Landmark />} label="Payouts" href="/settings/payouts" />
       </div>

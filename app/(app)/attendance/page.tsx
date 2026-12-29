@@ -100,7 +100,7 @@ export default function AttendancePage() {
           </div>
         ))}
       </div>
-      {rows.length === 0 && <p className="py-6 text-sm text-ink-muted">{room ? "No one joined this one yet." : "No meetings yet. Once someone joins a call you host, they show up here."}</p>}
+      {!meetings.loading && rows.length === 0 && <p className="py-6 text-sm text-ink-muted">{room ? "No one joined this one yet." : "No meetings yet. Once someone joins a call you host, they show up here."}</p>}
 
       {rows.length > 0 && (
         <>

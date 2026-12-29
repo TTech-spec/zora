@@ -28,7 +28,10 @@ export function loadTeams(force = false): Promise<Team[]> {
   return teamsPromise;
 }
 
-function readActing(): string | null {
+/** Someone else signed in: ask again whose teams they are in. */
+export const forgetTeams = () => void (teamsPromise = null);
+
+export function readActing(): string | null {
   try {
     return localStorage.getItem(KEY);
   } catch {

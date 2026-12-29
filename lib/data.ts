@@ -8,10 +8,10 @@ import * as React from "react";
 import type { User } from "@supabase/supabase-js";
 import { getSupabase } from "@/lib/supabase/client";
 import { isFirebaseConfigured } from "@/lib/firebase/config";
-import { currentFbUser, fbDb } from "@/lib/firebase/client";
+import { currentFbUser, fbAuth, fbDb } from "@/lib/firebase/client";
 import { fbApi } from "@/lib/firebase/api";
 import { doc, getDoc } from "firebase/firestore";
-import { currentOwnerId, useWorkspace } from "@/lib/team";
+import { currentOwnerId, forgetTeams, readActing, useWorkspace } from "@/lib/team";
 import { type BookingStatus } from "@/lib/mock-data";
 
 export type EventTypeRow = {
@@ -115,6 +115,7 @@ let fbSess: Sess | null = null;
 let fbSessAsked: Promise<Sess> | null = null;
 /** The signed-in person plus their profiles/{uid} doc, shaped like the old Supabase user. */
 function fbSession(): Promise<Sess> {
+  watchAccount();
   fbSessAsked ??= currentFbUser().then(async (u) => {
     let profile: Profile | null = null;
     if (u) {
@@ -126,6 +127,32 @@ function fbSession(): Promise<Sess> {
     return (fbSess = { user, profile });
   });
   return fbSessAsked;
+}
+/**
+ * What the booking screens showed last, so coming back to one shows it straight away while it is read again.
+ * Kept in memory only, per person and workspace, and forgotten when the account changes.
+ */
+const seen = new Map<string, unknown>();
+const seenKey = (what: string) => (fbSess?.user ? `${what}:${fbSess.user.id}:${readActing() ?? ""}` : null);
+function recall<T>(what: string): T | undefined {
+  const k = seenKey(what);
+  return k ? (seen.get(k) as T | undefined) : undefined;
+}
+function remember(what: string, v: unknown) {
+  const k = seenKey(what);
+  if (k) seen.set(k, v);
+}
+let watching = false;
+/** Signing out, or in as someone else, drops everything remembered about the last person. */
+function watchAccount() {
+  if (watching) return;
+  watching = true;
+  fbAuth()?.onAuthStateChanged((u) => {
+    if (!fbSess || (u?.uid ?? null) === (fbSess.user?.id ?? null)) return;
+    resetSession();
+    seen.clear();
+    forgetTeams();
+  });
 }
 /** Call after the profile is edited or the person signs out, so screens read it fresh. */
 export function resetSession() {
@@ -175,13 +202,17 @@ export function useSession() {
   return { ...state, live: !!state.user };
 }
 
+/** Nothing read yet, which is not the same as having none. */
+const NONE: never[] = [];
+
 export function useEventTypes() {
   const { user, loading: sessionLoading0 } = useSession();
   const ws = useWorkspace(user);
   const sessionLoading = sessionLoading0 || !ws.ready;
   const owner = ws.ownerId;
-  const [rows, setRows] = React.useState<EventTypeRow[]>([]);
-  const [loading, setLoading] = React.useState(true);
+  const [rows, setRows] = React.useState<EventTypeRow[]>(() => recall("events") ?? NONE);
+  const [loading, setLoading] = React.useState(() => !recall("events"));
+  React.useEffect(() => void (rows !== NONE && remember("events", rows)), [rows]);
   const live = !!user;
 
   React.useEffect(() => {
@@ -278,8 +309,9 @@ export function useBookings() {
   const ws = useWorkspace(user);
   const sessionLoading = sessionLoading0 || !ws.ready;
   const owner = ws.ownerId;
-  const [rows, setRows] = React.useState<BookingRow[]>([]);
-  const [loading, setLoading] = React.useState(true);
+  const [rows, setRows] = React.useState<BookingRow[]>(() => recall("bookings") ?? NONE);
+  const [loading, setLoading] = React.useState(() => !recall("bookings"));
+  React.useEffect(() => void (rows !== NONE && remember("bookings", rows)), [rows]);
   const live = !!user;
 
   React.useEffect(() => {
@@ -367,12 +399,16 @@ export function useAvailability() {
   const ws = useWorkspace(user);
   const sessionLoading = sessionLoading0 || !ws.ready;
   const owner = ws.ownerId ?? user?.id;
-  const [weekly, setWeekly] = React.useState<WeeklyHours>(defaultWeekly);
-  const [timezone, setTimezone] = React.useState("Africa/Lagos");
-  const [daysOff, setDaysOff] = React.useState<string[]>([]);
+  type Hours = { weekly: WeeklyHours; timezone: string; daysOff: string[] };
+  const [weekly, setWeekly] = React.useState<WeeklyHours>(() => recall<Hours>("hours")?.weekly ?? defaultWeekly);
+  const [timezone, setTimezone] = React.useState(() => recall<Hours>("hours")?.timezone ?? "Africa/Lagos");
+  const [daysOff, setDaysOff] = React.useState<string[]>(() => recall<Hours>("hours")?.daysOff ?? []);
+  const [loading, setLoading] = React.useState(() => !recall("hours"));
+  React.useEffect(() => void (!loading && remember("hours", { weekly, timezone, daysOff })), [loading, weekly, timezone, daysOff]);
   const live = !!user;
   React.useEffect(() => {
-    if (sessionLoading || !user) return;
+    if (sessionLoading) return;
+    if (!user) return setLoading(false);
     if (isFirebaseConfigured)
       return void fbBooking<{ row: { weekly: WeeklyHours; timezone: string; days_off?: string[] } | null }>(null, "?mine=availability")
         .then(({ row }) => {
@@ -381,7 +417,8 @@ export function useAvailability() {
           setTimezone(row.timezone);
           setDaysOff(row.days_off ?? []);
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => setLoading(false));
     getSupabase()
       ?.from("availability")
       .select("*")
@@ -393,6 +430,7 @@ export function useAvailability() {
           setTimezone(data.timezone);
           setDaysOff((data.days_off as string[] | null) ?? []);
         }
+        setLoading(false);
       });
   }, [sessionLoading, user, owner]);
   const save = React.useCallback(async () => {
@@ -407,7 +445,7 @@ export function useAvailability() {
     if (error) throw error;
     return { live: true };
   }, [live, user, owner, weekly, timezone, daysOff]);
-  return { weekly, setWeekly, timezone, setTimezone, daysOff, setDaysOff, save, live };
+  return { weekly, setWeekly, timezone, setTimezone, daysOff, setDaysOff, save, live, loading };
 }
 
 /* ---------- Public booking pages ---------- */
