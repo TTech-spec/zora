@@ -5,11 +5,12 @@
  * listener can also mute the music just for themselves (saves data too).
  */
 import * as React from "react";
-import { useDataChannel, useLocalParticipant, useRemoteParticipants, useRoomContext } from "@livekit/components-react";
+import { useLocalParticipant, useRemoteParticipants, useRoomContext } from "@livekit/components-react";
 import { RoomEvent, Track, type LocalTrackPublication, type RemoteTrackPublication } from "livekit-client";
 import { ExternalLink, Loader2, Music2, Pause, Play, Plus, Search, SkipForward, Trash2, Upload, Volume2, VolumeX, X } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { useRoomData } from "@/components/room/use-room-data";
 
 type Song = { id: string; title: string; url: string; artist?: string; artwork?: string | null; fallback?: string };
 export type FoundTrack = { id: string; title: string; artist: string; duration: number; artwork: string | null; link: string | null; stream: string; fallback?: string; source?: "audius" | "jamendo" };
@@ -35,7 +36,7 @@ export function useRoomMusic() {
   const roomGain = React.useRef<GainNode | null>(null);
   const pub = React.useRef<LocalTrackPublication | null>(null);
 
-  const { send } = useDataChannel("music", (msg) => {
+  const { send } = useRoomData("music", (msg) => {
     try {
       setRemoteNow(JSON.parse(decoder.decode(msg.payload)) as NowPlaying);
     } catch {}

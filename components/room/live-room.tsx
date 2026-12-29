@@ -26,7 +26,6 @@ import {
   isTrackReference,
   useChat,
   useConnectionState,
-  useDataChannel,
   useLocalParticipant,
   useParticipants,
   useRemoteParticipants,
@@ -41,6 +40,7 @@ import { Copilot, NotesRelay, canTakeNotes } from "@/components/room/copilot";
 import { BellRing, ChevronDown, Phone, NotebookPen, LayoutGrid, MoreHorizontal, Share2, Music2, ArrowBigUp, ChartColumn, Copy, Hand, Loader2, MessageCircleQuestion, MessageSquare, Mic, MicOff, MonitorUp, PhoneOff, Plus, Send, SmilePlus, Trash2, Users, Video, VideoOff, WifiLow, X, AudioLines, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { MusicPanel, NowPlayingBar, useRoomMusic } from "@/components/room/music";
+import { useRoomData } from "@/components/room/use-room-data";
 import { cn, initials } from "@/lib/utils";
 import { ZIcon } from "@/components/app/zora";
 import { fbTell, updateMeeting, useZora } from "@/lib/zora";
@@ -287,13 +287,13 @@ function Stage({ roomName, title: fallbackTitle, initialSaver, wantCam, callPref
     setTimeout(() => setFloaters((fs) => fs.filter((x) => x.id !== f.id)), 2600);
   }, []);
 
-  const { send: sendReaction } = useDataChannel("reaction", (msg) => spawn(decoder.decode(msg.payload)));
+  const { send: sendReaction } = useRoomData("reaction", (msg) => spawn(decoder.decode(msg.payload)));
   const applyQa = React.useCallback((m: { kind: "ask"; id: string; text: string; by: string } | { kind: "vote"; id: string; voter: string } | { kind: "close"; id: string }) => {
     if (m.kind === "close") return setQuestions((qs) => qs.filter((q) => q.id !== m.id));
     if (m.kind === "ask") setQuestions((qs) => (qs.some((q) => q.id === m.id) ? qs : [...qs, { id: m.id, text: m.text, by: m.by, voters: [] }]));
     else setQuestions((qs) => qs.map((q) => (q.id === m.id ? { ...q, voters: q.voters.includes(m.voter) ? q.voters.filter((v) => v !== m.voter) : [...q.voters, m.voter] } : q)));
   }, []);
-  const { send: sendQa } = useDataChannel("qa", (msg) => applyQa(JSON.parse(decoder.decode(msg.payload))));
+  const { send: sendQa } = useRoomData("qa", (msg) => applyQa(JSON.parse(decoder.decode(msg.payload))));
   type PollMsg = { kind: "open"; id: string; question: string; options: string[] } | { kind: "vote"; id: string; voter: string; option: number } | { kind: "close"; id: string };
   const applyPoll = React.useCallback((m: PollMsg) => {
     if (m.kind === "open") {
@@ -302,7 +302,14 @@ function Stage({ roomName, title: fallbackTitle, initialSaver, wantCam, callPref
     } else if (m.kind === "vote") setPoll((p) => (p && p.id === m.id && !p.closed ? { ...p, votes: { ...p.votes, [m.voter]: m.option } } : p));
     else setPoll((p) => (p && p.id === m.id ? { ...p, closed: true } : p));
   }, []);
-  const { send: sendPoll } = useDataChannel("poll", (msg) => applyPoll(JSON.parse(decoder.decode(msg.payload))));
+  // Only the host or a co-host runs polls (in a room with no host, anyone can). Everyone votes.
+  const runsCall = (p?: { metadata?: string }) => !!p && ["host", "cohost"].includes(roleOf(p) ?? "");
+  const runsPolls = (p?: { metadata?: string }) => runsCall(p) || !participants.some((x) => runsCall(x));
+  const { send: sendPoll } = useRoomData("poll", (msg) => {
+    const m = JSON.parse(decoder.decode(msg.payload)) as PollMsg;
+    // A guest's device can't open or close a poll for everyone, whatever it sends.
+    if (m.kind === "vote" || runsPolls(msg.from)) applyPoll(m);
+  });
   const broadcastPoll = (m: PollMsg) => {
     applyPoll(m);
     sendPoll(encoder.encode(JSON.stringify(m)), { reliable: true });
@@ -323,7 +330,7 @@ function Stage({ roomName, title: fallbackTitle, initialSaver, wantCam, callPref
   }, [chatMessages]);
 
 
-  const { send: sendHand } = useDataChannel("hand", (msg) => {
+  const { send: sendHand } = useRoomData("hand", (msg) => {
     const { up } = JSON.parse(decoder.decode(msg.payload)) as { up: boolean };
     const id = msg.from?.identity;
     if (!id) return;
@@ -389,7 +396,7 @@ function Stage({ roomName, title: fallbackTitle, initialSaver, wantCam, callPref
   const agenda = meeting?.agenda ?? [];
   const [topic, setTopicLocal] = React.useState(0);
   // The agenda position is shared: when the host moves on, everyone's bar moves.
-  const { send: sendTopic } = useDataChannel("agenda", (msg) => {
+  const { send: sendTopic } = useRoomData("agenda", (msg) => {
     try {
       setTopicLocal(Number(JSON.parse(decoder.decode(msg.payload)).topic) || 0);
     } catch {}
@@ -426,7 +433,7 @@ function Stage({ roomName, title: fallbackTitle, initialSaver, wantCam, callPref
   const recorder = useCallRecorder(room, title);
   const [recBy, setRecBy] = React.useState<string | null>(null);
   const [saving, setSaving] = React.useState(false);
-  const { send: sendRec } = useDataChannel("rec", (msg) => {
+  const { send: sendRec } = useRoomData("rec", (msg) => {
     try {
       const j = JSON.parse(decoder.decode(msg.payload)) as { on: boolean; by: string };
       setRecBy(j.on ? j.by : null);
@@ -809,7 +816,7 @@ function Stage({ roomName, title: fallbackTitle, initialSaver, wantCam, callPref
                           {poll.options.map((o, i) => {
                             const n = Object.values(poll.votes).filter((v) => v === i).length;
                             const pct = total ? Math.round((n / total) * 100) : 0;
-                            const showResults = myVote !== undefined || poll.closed;
+                            const showResults = myVote !== undefined || poll.closed || runsPolls(localParticipant);
                             return (
                               <button
                                 key={i}
@@ -829,18 +836,22 @@ function Stage({ roomName, title: fallbackTitle, initialSaver, wantCam, callPref
                             {total} vote{total === 1 ? "" : "s"} · {poll.closed ? "closed" : "live"}
                           </p>
                           <div className="flex gap-2">
-                            {!poll.closed && (
+                            {!poll.closed && runsPolls(localParticipant) && (
                               <button onClick={() => broadcastPoll({ kind: "close", id: poll.id })} className="rounded-full border border-line-strong px-4 py-2 text-sm font-medium">
                                 Close poll
                               </button>
                             )}
-                            <button onClick={() => setPoll(null)} className="rounded-full border border-line-strong px-4 py-2 text-sm font-medium">
-                              New poll
-                            </button>
+                            {runsPolls(localParticipant) && (
+                              <button onClick={() => setPoll(null)} className="rounded-full border border-line-strong px-4 py-2 text-sm font-medium">
+                                New poll
+                              </button>
+                            )}
                           </div>
                         </div>
                       );
                     })()
+                  ) : !runsPolls(localParticipant) ? (
+                    <p className="py-2 text-sm text-ink-muted">No poll right now. When the host starts one, it shows here.</p>
                   ) : (
                     <form
                       className="space-y-2"
@@ -1009,7 +1020,7 @@ function Stage({ roomName, title: fallbackTitle, initialSaver, wantCam, callPref
           {(amHost || roleOf(localParticipant) === "cohost") && (
             <MoreTile icon={<Circle className={recorder.on ? "fill-destructive text-destructive" : undefined} />} label={saving ? "Saving…" : "Record"} badge={recorder.on ? recClock(recorder.secs) : "Off"} danger onClick={() => more(() => (recorder.on ? stopRecording() : startRecording()))} />
           )}
-          {allow("polls") && participants.length > 6 && <MoreTile icon={<ChartColumn />} label="Polls" badge={poll && !poll.closed ? "Live" : undefined} onClick={() => more(() => setPanel("poll"))} />}
+          {allow("polls") && <MoreTile icon={<ChartColumn />} label="Polls" badge={poll && !poll.closed ? "Live" : undefined} onClick={() => more(() => setPanel("poll"))} />}
           <MoreTile icon={<Sparkles />} label="Ask Zora" onClick={() => more(() => setCopilot(true))} />
           <MoreTile icon={<NotebookPen />} label={autoNotes && noteCount > 0 ? `Notes · ${noteCount}` : "Notes"} badge={autoNotes ? "On" : undefined} onClick={toggleNotes} />
           <MoreTile icon={<WifiLow />} label="Data saver" badge={saver ? "On" : undefined} onClick={() => setSaver((v) => !v)} />

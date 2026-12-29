@@ -1,11 +1,12 @@
 "use client";
 import * as React from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { useDataChannel, useLocalParticipant, useRoomContext } from "@livekit/components-react";
+import { useLocalParticipant, useRoomContext } from "@livekit/components-react";
 import { ConnectionState, RoomEvent, Track } from "livekit-client";
 import { Check, Copy, Lock, Mic, Send, Volume2, VolumeX, X } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { useRoomData } from "@/components/room/use-room-data";
 
 /**
  * Private in-call assistant.
@@ -119,8 +120,8 @@ export function NotesRelay() {
   const requesters = React.useRef(new Map<string, number>());
   const [active, setActive] = React.useState(false);
   const told = React.useRef(false);
-  const { send } = useDataChannel("notes", () => {});
-  useDataChannel("notes-req", (msg) => {
+  const { send } = useRoomData("notes", () => {});
+  useRoomData("notes-req", (msg) => {
     const from = msg.from?.identity;
     if (!from || from === localParticipant.identity) return;
     requesters.current.set(from, Date.now());
@@ -264,8 +265,8 @@ export function Copilot({ open, onClose, roomName, sharing, auto = false, onCoun
   }, []);
 
   // Ask everyone's computer to send me their words while the panel is open (repeat for people who join later).
-  const { send: request } = useDataChannel("notes-req", () => {});
-  useDataChannel("notes", (msg) => {
+  const { send: request } = useRoomData("notes-req", () => {});
+  useRoomData("notes", (msg) => {
     if (!listening) return;
     try {
       const l = JSON.parse(dec.decode(msg.payload)) as Line;
