@@ -12,11 +12,11 @@ import { getSupabase } from "@/lib/supabase/client";
 import { PersonAvatar, ZIcon } from "@/components/app/zora";
 import { WorkspaceSwitcher } from "@/components/app/app-shell";
 import { Sheet } from "@/components/app/meeting-views";
+import { WHO_RINGS, useWhoRings } from "@/components/app/who-rings";
 import { cardCls } from "@/components/app/contact-card";
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const RING: Record<RingMode, string> = { ring: "Ring", vibrate: "Vibrate", notify: "Notification only" };
-const WHO = ["People I’ve met with", "Nobody"];
 
 function Row({ icon, label, value, href, onClick }: { icon: React.ReactNode; label: string; value?: string; href?: string; onClick?: () => void }) {
   const inner = (
@@ -55,9 +55,8 @@ export default function YouPage() {
   const handle = profile?.username ?? z.me?.username ?? "";
   const [ring, setRing] = useRingMode();
   const [ringOpen, setRingOpen] = React.useState(false);
-  const [who, setWho] = React.useState(WHO[0]);
+  const [who, pickWho] = useWhoRings();
   const [whoOpen, setWhoOpen] = React.useState(false);
-  React.useEffect(() => { try { const v = localStorage.getItem("zora:who-rings"); if (v && WHO.includes(v)) setWho(v); } catch {} }, []);
   const open = DAYS.filter((d) => (availability.weekly[d] ?? []).length > 0).map((d) => d.slice(0, 3));
   const hours = open.length === 0 ? "Not set" : open.length === 1 ? open[0] : `${open[0]}–${open[open.length - 1]}`;
   const daysOff = availability.daysOff.filter((d) => d >= new Date().toISOString().slice(0, 10)).length;
@@ -116,7 +115,7 @@ export default function YouPage() {
       <Link href="/settings/account" className="mt-3 block text-center text-[15px] text-[#e5484d]">Delete account</Link>
 
       <Menu open={ringOpen} onClose={() => setRingOpen(false)} title="When meetings start" note="Your default. A meeting’s page can change it for that meeting." options={Object.values(RING)} value={RING[ring]} pick={(v) => setRing((Object.keys(RING) as RingMode[]).find((k) => RING[k] === v)!)} />
-      <Menu open={whoOpen} onClose={() => setWhoOpen(false)} title="Who can ring me" note="Being rung into a call that has just started. Meetings you accepted still ring." options={WHO} value={who} pick={(v) => { setWho(v); try { localStorage.setItem("zora:who-rings", v); } catch {} }} />
+      <Menu open={whoOpen} onClose={() => setWhoOpen(false)} title="Who can ring me" note="Being rung into a call that has just started. Meetings you accepted still ring." options={WHO_RINGS} value={who} pick={pickWho} />
     </div>
   );
 }

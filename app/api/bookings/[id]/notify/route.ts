@@ -29,7 +29,7 @@ async function firebaseNotify(id: string) {
   const join = `${appUrl()}/room/${id}`;
   const mins = Math.round((Date.parse(b.end_at) - Date.parse(b.start_at)) / 60000);
   await db.collection("meetings").doc(id).set({ room: id, host_id: b.host_id, booking_id: id, title: `${title} with ${b.invitee_name}`, scheduled_for: b.start_at, duration_min: mins, purpose: null, agenda: [], decisions: [], repeats: "never", overrides: {}, share_by_link: true, group_id: null, cancelled_at: null, cancel_note: null, started_at: null, ended_at: null, created_at: new Date().toISOString() }, { merge: true });
-  const pending = b.status === "pending_payment" ? "\n\nYour spot is held until payment is confirmed." : b.status === "pending_approval" ? "\n\nThe host will confirm shortly." : "";
+  const pending = b.status === "pending_payment" ? "\n\nNothing has been charged. Your host will tell you how to pay." : b.status === "pending_approval" ? "\n\nThe host will confirm shortly." : "";
   const hostName = host?.full_name ?? "your host";
   const ics = bookingIcs({ id, title, start: b.start_at, end: b.end_at, hostName, hostEmail, join });
   const results = await Promise.all([
@@ -67,7 +67,7 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
 
   await admin.from("meetings").upsert({ room: b.id, host_id: b.host_id, booking_id: b.id, title }, { onConflict: "room" });
 
-  const pending = b.status === "pending_payment" ? "\n\nYour spot is held until payment is confirmed." : b.status === "pending_approval" ? "\n\nThe host will confirm shortly." : "";
+  const pending = b.status === "pending_payment" ? "\n\nNothing has been charged. Your host will tell you how to pay." : b.status === "pending_approval" ? "\n\nThe host will confirm shortly." : "";
   const hostName = host?.full_name ?? "your host";
   const ics = bookingIcs({ id: b.id, title, start: b.start_at, end: b.end_at, hostName, hostEmail: host?.email, join });
   const results = await Promise.all([

@@ -1,4 +1,5 @@
 "use client";
+import { LoadFailed, PageLoader } from "@/components/app/loader";
 import { Sheet } from "@/components/app/meeting-views";
 import { useBack, useFinish } from "@/lib/nav";
 import * as React from "react";
@@ -20,12 +21,13 @@ export default function BookingPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const finish = useFinish();
-  const { rows, loading, setStatus } = useBookings();
+  const { rows, loading, failed, retry, setStatus } = useBookings();
   const [confirm, setConfirm] = React.useState(false);
   const [declining, setDeclining] = React.useState(false);
   const [note, setNote] = React.useState("");
   const b = rows.find((x) => x.id === id);
-  if (loading) return <div className="min-h-[60vh]" aria-busy />;
+  if (loading && !b) return <PageLoader />;
+  if (failed) return <LoadFailed what="this booking" onRetry={retry} />;
   if (!b) return <FlowScreen close backTo="/bookings"><FlowTitle sub="It may have been cancelled.">Booking not found</FlowTitle></FlowScreen>;
 
   const past = Date.parse(b.start) < Date.now() - 3600000;
@@ -48,7 +50,7 @@ export default function BookingPage() {
           <Secondary onClick={() => router.push("/bookings")}>All bookings</Secondary>
         ) : pending ? (
           <>
-            <Primary onClick={() => save("confirmed", "Booking accepted")}>Accept</Primary>
+            <Primary onClick={() => save(b.amount > 0 ? "pending_payment" : "confirmed", "Booking accepted")}>Accept</Primary>
             <Secondary onClick={() => setDeclining(true)}>Decline</Secondary>
           </>
         ) : past ? (
@@ -84,7 +86,7 @@ export default function BookingPage() {
         <div className="flex h-[52px] items-center gap-3.5">
           <CircleDollarSign className="size-5 text-ink-muted" strokeWidth={1.6} />
           <span className="flex-1 text-base">{b.amount > 0 ? (b.status === "pending_payment" ? `Owes ${formatMoney(b.amount)}` : formatMoney(b.amount)) : "Free"}</span>
-          {b.status === "pending_payment" && <span className="text-sm text-accent-text">Not paid yet</span>}
+          {b.status === "pending_payment" && <button onClick={() => save("confirmed", "Marked as paid")} className="h-9 rounded-full bg-accent-soft px-3.5 text-sm font-semibold text-accent-text">Mark as paid</button>}
           {b.method && b.status !== "pending_payment" && <span className="text-sm text-ink-muted">{b.method}</span>}
         </div>
       </div>

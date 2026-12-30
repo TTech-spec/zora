@@ -1,4 +1,5 @@
 "use client";
+import { PageLoader } from "@/components/app/loader";
 import * as React from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
@@ -41,7 +42,8 @@ export default function ItemPage() {
   }, [id]);
   const put = (s: Step[]) => (setSteps(s), save(`zora:item-steps:${id}`, s));
 
-  if (!item) return <p className="mt-20 text-center text-[15px] text-ink-muted">{z.loading ? "" : "This item has gone."}</p>;
+  if (!item && z.loading) return <PageLoader />;
+  if (!item) return <p className="mt-20 text-center text-[15px] text-ink-muted">This item has gone.</p>;
   const late = !item.done_at && !!item.due_on && item.due_on < new Date().toISOString().slice(0, 10);
 
   function addStep() {

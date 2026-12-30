@@ -24,12 +24,13 @@ import { AskZora } from "@/components/app/ask-howfar";
 import { VoiceAssistant } from "@/components/app/voice-assistant";
 import { RingWatcher } from "@/components/app/ring";
 import { NavTracker } from "@/lib/nav";
-import { RouteFx } from "@/components/app/fx";
+import { ScreenFx } from "@/components/app/screen-fx";
+import { LoadFailed } from "@/components/app/loader";
 import { switchWorkspace, useWorkspace } from "@/lib/team";
 import { NewActionSheet } from "@/components/app/new-action-sheet";
 import { PersonAvatar, ZIcon } from "@/components/app/zora";
 import { useSession } from "@/lib/data";
-import { useZora } from "@/lib/zora";
+import { reload, useZora } from "@/lib/zora";
 import { getSupabase } from "@/lib/supabase/client";
 import { useRouter } from "next/navigation";
 
@@ -201,9 +202,10 @@ function MobileTabBar() {
   const pathname = usePathname();
   const nav = useNav();
   // The tab bar floats over every tab root; deeper screens have a back arrow instead.
-  if (!withTabs(pathname)) return null;
+  // It glides away and back instead of blinking in and out.
+  const shown = withTabs(pathname);
   return (
-    <nav className="pointer-events-none fixed inset-x-0 bottom-0 z-40 px-6 pb-[max(env(safe-area-inset-bottom),1.5rem)] lg:hidden" data-tabs aria-label="Primary">
+    <nav className="tab-dock pointer-events-none fixed inset-x-0 bottom-0 z-40 px-6 pb-[max(env(safe-area-inset-bottom),1.5rem)] lg:hidden" {...(shown ? { "data-tabs": "" } : { "data-away": "", inert: true, "aria-hidden": true })} aria-label="Primary">
       <div className="glass pointer-events-auto mx-auto flex h-[62px] max-w-md items-center rounded-full p-1 shadow-[0_10px_30px_rgba(60,50,120,0.14)]">
         {nav.map((item) => {
           const active = isActive(pathname, item);
@@ -240,7 +242,7 @@ function NewMeetingFab() {
   }, [pathname]);
   if (pathname !== "/dashboard") return null;
   return (
-    <div className="fab-lift pointer-events-none fixed inset-x-0 bottom-[calc(max(env(safe-area-inset-bottom),1.5rem)+74px)] z-40 px-6 lg:hidden">
+    <div className="fab-lift fab-in pointer-events-none fixed inset-x-0 bottom-[calc(max(env(safe-area-inset-bottom),1.5rem)+74px)] z-40 px-6 lg:hidden">
       <div className="mx-auto flex max-w-md justify-end">
         <NewActionSheet>
           <motion.button aria-label="New meeting" whileTap={{ scale: 0.94 }} transition={{ type: "spring", stiffness: 420, damping: 30 }} className="pointer-events-auto flex h-14 items-center rounded-full bg-brand px-4 text-[17px] font-semibold text-white shadow-[var(--shadow-fab)] ring-2 ring-white/40">
@@ -320,6 +322,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   if (trail.path !== pathname) setTrail({ path: pathname, slide: slideFrom(trail.path, pathname) });
   const { user } = useSession();
   const ws = useWorkspace(user);
+  const z = useZora();
+  // Nothing could be read at all: say so on the screens that need it. Booking and You load, and fail, on their own.
+  const unread = !!z.failed && !z.me && /^\/(dashboard|items|people|groups|meetings|requests|calendar|search)/.test(pathname);
   const router = useRouter();
   // Came from a team invite link before logging in: go back to it.
   React.useEffect(() => {
@@ -340,9 +345,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </aside>
 
       <div className="flex min-w-0 flex-col overflow-x-clip">
-        {/* Plain CSS fade on each page. (The old fade-out-then-in could get stuck invisible on iPhone.) */}
+        {/* The new screen eases in with plain CSS while a copy of the old one fades (ScreenFx), so nothing can get stuck invisible. */}
+        <ScreenFx path={pathname} slide={trail.slide}>
         <main
             key={pathname}
+            data-screen=""
             data-slide={trail.slide}
             className={cn("route-in mx-auto w-full max-w-[1200px] flex-1 px-6 pt-6 lg:px-12 lg:pt-9 lg:pb-24", withTabs(pathname) ? "pb-44" : "pb-6")}
           >
@@ -357,8 +364,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </button>
               </div>
             )}
-            {children}
+            {unread ? <LoadFailed what="your meetings" onRetry={() => void reload()} /> : children}
         </main>
+        </ScreenFx>
       </div>
 
       <RouteProgress pathname={pathname} />
@@ -368,7 +376,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <VoiceAssistant />
       <RingWatcher />
       <NavTracker />
-      <RouteFx routeKey={pathname} />
       <SearchHost />
     </div>
   );

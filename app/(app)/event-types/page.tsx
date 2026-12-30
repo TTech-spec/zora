@@ -1,4 +1,5 @@
 "use client";
+import { LoadFailed } from "@/components/app/loader";
 import Loading from "@/app/(app)/loading";
 import { useBack } from "@/lib/nav";
 import * as React from "react";
@@ -16,7 +17,7 @@ const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"
 /** Flow 6a: your booking links. One page link, plus a link per meeting type. */
 export default function BookingLinksPage() {
   const back = useBack("/settings");
-  const { rows: eventTypes, setActive, live, loading } = useEventTypes();
+  const { rows: eventTypes, setActive, live, loading, failed, retry } = useEventTypes();
   const { profile } = useSession();
   const availability = useAvailability();
   const handle = profile?.username ?? "";
@@ -25,7 +26,8 @@ export default function BookingLinksPage() {
   const copy = (path: string, what = "Link copied") => navigator.clipboard.writeText(`${window.location.origin}${path}`).then(() => toast.success(what));
   const open = DAYS.filter((d) => (availability.weekly[d] ?? []).length > 0);
   const hours = open.length ? `${open[0].slice(0, 3)}${open.length > 1 ? `–${open[open.length - 1].slice(0, 3)}` : ""}` : "No hours set";
-  if (loading || availability.loading) return <div className="mx-auto w-full max-w-[430px] lg:mx-0 lg:max-w-2xl"><Loading /></div>;
+  if (loading || availability.loading) return <Loading />;
+  if (failed) return <LoadFailed what="your booking links" onRetry={retry} />;
   const main = eventTypes.find((e) => e.active) ?? eventTypes[0];
 
   return (

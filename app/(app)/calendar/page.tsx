@@ -1,4 +1,5 @@
 "use client";
+import { RowsLoader } from "@/components/app/loader";
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -328,7 +329,7 @@ export default function CalendarPage() {
           <AnimatePresence mode="wait" initial={false}>
             <motion.div key={dateKey(picked)} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }} className="mt-2">
               {z.loading ? (
-                <div className="h-24" aria-busy />
+                <RowsLoader rows={2} />
               ) : list.length === 0 ? (
                 <div className="py-6">
                   <p className="text-[15px] text-ink-muted">Nothing on this day.</p>

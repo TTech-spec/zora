@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, Plus, X } from "lucide-react";
 import { toast } from "sonner";
 import { useBack } from "@/lib/nav";
 import { useAvailability, type WeeklyHours } from "@/lib/data";
+import { LoadFailed, PageLoader } from "@/components/app/loader";
 import { Sheet } from "@/components/app/meeting-views";
 import { cardCls } from "@/components/app/contact-card";
 import { Wheel } from "@/components/app/schedule-meeting";
@@ -105,7 +106,6 @@ export default function HoursPage() {
   const back = useBack("/booking");
   const av = useAvailability();
   const [kept, setKept] = useLocal<WeeklyHours>("zora:hours-kept", {});
-  const [special, setSpecial] = useLocal<Record<string, Span[]>>("zora:days-special", {});
   const [day, setDay] = React.useState<string | null>(null);
   const [copying, setCopying] = React.useState<string[] | null>(null);
   const [adding, setAdding] = React.useState<string[] | null>(null);
@@ -113,17 +113,37 @@ export default function HoursPage() {
   const [addSpans, setAddSpans] = React.useState<Span[]>([{ from: "10:00", to: "14:00" }]);
   const [openRun, setOpenRun] = React.useState<string[] | null>(null);
 
-  // Save after each change.
-  const first = React.useRef(true);
+  // Save a moment after each change you make. Hours arriving from the server are not a change.
+  const dirty = React.useRef(false);
+  const save = React.useRef(av.save);
+  save.current = av.save;
+  const saveNow = React.useCallback(() => {
+    if (!dirty.current) return;
+    dirty.current = false;
+    save.current().catch((e: Error) => toast.error("Couldn’t save", { description: e.message }));
+  }, []);
   React.useEffect(() => {
-    if (first.current) { first.current = false; return; }
-    const t = setTimeout(() => av.save().catch((e: Error) => toast.error("Couldn’t save", { description: e.message })), 400);
+    const t = setTimeout(saveNow, 400);
     return () => clearTimeout(t);
+  }, [av.weekly, av.daysOff, av.special, saveNow]);
+  React.useEffect(() => saveNow, [saveNow]); // leaving straight after a change still saves it
+  const setWeekly = (w: WeeklyHours) => ((dirty.current = true), av.setWeekly(w));
+  const setDaysOff = (d: string[]) => ((dirty.current = true), av.setDaysOff(d));
+  const special = av.special;
+  const setSpecial = (x: Record<string, Span[]>) => ((dirty.current = true), av.setSpecial(x));
+  // Days with their own hours used to stay on this phone, where they did nothing: move them to the account once.
+  React.useEffect(() => {
+    if (av.loading || av.failed || !av.live) return;
+    try {
+      const old = JSON.parse(localStorage.getItem("zora:days-special") || "null") as Record<string, Span[]> | null;
+      localStorage.removeItem("zora:days-special");
+      if (old && Object.keys(old).length) setSpecial({ ...old, ...av.special });
+    } catch {}
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [av.weekly, av.daysOff]);
+  }, [av.loading, av.failed, av.live]);
 
   const spans = (d: string) => av.weekly[d] ?? [];
-  const setSpans = (d: string, s: Span[]) => av.setWeekly({ ...av.weekly, [d]: s });
+  const setSpans = (d: string, s: Span[]) => setWeekly({ ...av.weekly, [d]: s });
   const available = (d: string) => spans(d).length > 0;
   const toggleDay = (d: string, on: boolean) => {
     // Step 34: turning off keeps the hours, so turning on restores them.
@@ -132,6 +152,10 @@ export default function HoursPage() {
   };
   const upcoming = av.daysOff.filter((d) => d >= new Date().toISOString().slice(0, 10));
   const specialDays = Object.keys(special).filter((d) => d >= new Date().toISOString().slice(0, 10));
+
+  // Never show the usual hours as if they were yours, or let them be saved over yours.
+  if (av.loading) return <PageLoader />;
+  if (av.failed) return <LoadFailed what="your hours" onRetry={av.retry} />;
 
   return (
     <div className="mx-auto w-full max-w-[430px] pb-10 lg:mx-0 lg:max-w-2xl">
@@ -187,7 +211,7 @@ export default function HoursPage() {
                 <span className="text-[15px]">{d}</span>
               </label>
             ))}
-            <button disabled={!copying.length} onClick={() => { const n = { ...av.weekly }; copying.forEach((d) => (n[d] = spans(day))); av.setWeekly(n); setCopying(null); toast(`Copied to ${copying.length} day${copying.length > 1 ? "s" : ""}`); }} className="mt-4 h-12 w-full rounded-full bg-[#5b5cf0] text-[15px] font-semibold text-white disabled:opacity-40">Copy</button>
+            <button disabled={!copying.length} onClick={() => { const n = { ...av.weekly }; copying.forEach((d) => (n[d] = spans(day))); setWeekly(n); setCopying(null); toast(`Copied to ${copying.length} day${copying.length > 1 ? "s" : ""}`); }} className="mt-4 h-12 w-full rounded-full bg-[#5b5cf0] text-[15px] font-semibold text-white disabled:opacity-40">Copy</button>
           </div>
         )}
       </Sheet>
@@ -200,7 +224,7 @@ export default function HoursPage() {
             <label className="flex min-h-[48px] items-center gap-3"><span className="flex-1 text-[15px]">Unavailable all day</span><Switch checked={allDay} onCheckedChange={setAllDay} /></label>
             {!allDay && <SpansPanel spans={addSpans} onChange={setAddSpans} />}
             <button disabled={!adding.length} onClick={() => {
-              if (allDay) av.setDaysOff(Array.from(new Set([...av.daysOff, ...adding])).sort());
+              if (allDay) setDaysOff(Array.from(new Set([...av.daysOff, ...adding])).sort());
               else { const n = { ...special }; adding.forEach((d) => (n[d] = addSpans)); setSpecial(n); }
               setAdding(null);
             }} className="h-12 rounded-full bg-[#5b5cf0] text-[15px] font-semibold text-white disabled:opacity-40">{adding.length > 1 ? `Add ${adding.length} days` : "Add"}</button>
@@ -213,7 +237,7 @@ export default function HoursPage() {
           <div className="flex flex-col gap-3">
             {special[openRun[0]] && <SpansPanel spans={special[openRun[0]]} onChange={(s) => setSpecial({ ...special, [openRun[0]]: s })} />}
             <button onClick={() => {
-              av.setDaysOff(av.daysOff.filter((d) => !openRun.includes(d)));
+              setDaysOff(av.daysOff.filter((d) => !openRun.includes(d)));
               const n = { ...special }; openRun.forEach((d) => delete n[d]); setSpecial(n);
               setOpenRun(null);
             }} className="h-12 rounded-full text-[15px] text-[#e5484d]">Remove</button>

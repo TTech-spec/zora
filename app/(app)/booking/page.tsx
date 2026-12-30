@@ -8,11 +8,12 @@ import { useAvailability, useBookings, useEventTypes, useSession } from "@/lib/d
 import { Sheet } from "@/components/app/meeting-views";
 import { cardCls } from "@/components/app/contact-card";
 import { fmtDay, fmtTime } from "@/lib/zora";
-import Loading from "@/app/(app)/loading";
+import { formatMoney } from "@/lib/utils";
+import { limitOf } from "@/lib/hours";
+import { typeColour } from "@/lib/booking-colour";
+import { LoadFailed, PageLoader as Loading } from "@/components/app/loader";
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-const TYPE_COLOURS = ["#5b5cf0", "#e5484d", "#f08c00", "#2f9e44", "#1c7ed6", "#ae3ec9", "#0ca678", "#d6336c", "#495057"];
-const colourOf = (c: string | undefined, i: number) => c || TYPE_COLOURS[i % TYPE_COLOURS.length];
 const LIMITS = ["No limit", "2", "4", "6", "8", "10"];
 
 function Row({ icon, label, value, onClick, href }: { icon: React.ReactNode; label: string; value?: string; onClick?: () => void; href?: string }) {
@@ -31,7 +32,7 @@ function Row({ icon, label, value, onClick, href }: { icon: React.ReactNode; lab
 /** Flow 8 step 1: Booking is a tab of its own. */
 export default function BookingTab() {
   const router = useRouter();
-  const { rows: types, loading } = useEventTypes();
+  const { rows: types, loading, failed, retry } = useEventTypes();
   const { rows: bookings, loading: bookingsLoading } = useBookings();
   const { profile } = useSession();
   const availability = useAvailability();
@@ -40,20 +41,36 @@ export default function BookingTab() {
   React.useEffect(() => setOrigin(window.location.origin), []);
   const [share, setShare] = React.useState(false);
   const [limitOpen, setLimitOpen] = React.useState(false);
-  const [limit, setLimit] = React.useState("No limit");
-  React.useEffect(() => { try { setLimit(localStorage.getItem("zora:daily-limit") || "No limit"); } catch {} }, []);
-  const pickLimit = (v: string) => { setLimit(v); try { localStorage.setItem("zora:daily-limit", v); } catch {} setLimitOpen(false); };
+  const limit = availability.dailyLimit ? String(availability.dailyLimit) : "No limit";
+  const pickLimit = (v: string) => {
+    const before = availability.dailyLimit;
+    const dailyLimit = limitOf(v);
+    availability.setDailyLimit(dailyLimit);
+    setLimitOpen(false);
+    availability.save({ dailyLimit }).catch((e: Error) => (availability.setDailyLimit(before), toast.error("Couldn’t save", { description: e.message })));
+  };
+  // The limit used to be kept on this phone only, where it did nothing: move it to the account once.
+  const { loading: hoursLoading, failed: hoursFailed, dailyLimit: savedLimit, live } = availability;
+  React.useEffect(() => {
+    if (hoursLoading || hoursFailed || !live) return;
+    const old = localStorage.getItem("zora:daily-limit");
+    if (!old) return;
+    localStorage.removeItem("zora:daily-limit");
+    if (limitOf(old) && !savedLimit) pickLimit(old);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hoursLoading, hoursFailed, savedLimit, live]);
 
   const page = `${origin}/book/${handle}`;
   const copy = (url: string) => navigator.clipboard.writeText(url).then(() => toast("Link copied", { duration: 2000 }));
   const waiting = bookings.filter((b) => b.status === "pending_approval" || b.status === "pending_payment");
   const next = bookings.filter((b) => b.status === "confirmed" && new Date(b.start) > new Date()).sort((a, b) => +new Date(a.start) - +new Date(b.start))[0];
   const open = DAYS.filter((d) => (availability.weekly[d] ?? []).length > 0);
-  const hours = open.length ? `${open[0].slice(0, 3)}${open.length > 1 ? `–${open[open.length - 1].slice(0, 3)}` : ""}` : "Mon–Fri, 9–5";
+  const hours = open.length ? `${open[0].slice(0, 3)}${open.length > 1 ? `–${open[open.length - 1].slice(0, 3)}` : ""}` : "Not set";
   const daysOff = (availability.daysOff ?? []).length;
 
   // Until we know whether there are booking types, show neither screen: one used to flash before the other.
-  if (loading) return <div className="mx-auto w-full max-w-[430px] lg:mx-0 lg:max-w-2xl"><Loading /></div>;
+  if (loading) return <Loading />;
+  if (failed) return <LoadFailed what="your booking page" onRetry={retry} />;
 
   return (
     <div className="mx-auto w-full max-w-[430px] lg:mx-0 lg:max-w-2xl">
@@ -92,12 +109,12 @@ export default function BookingTab() {
 
           <h2 className="mt-6 mb-2 text-[13px] font-semibold text-[#6f6b80]">Booking types</h2>
           <div className={`${cardCls} overflow-hidden`}>
-            {types.map((t, i) => (
+            {types.map((t) => (
               <Link key={t.id} href={`/booking/types/${t.id}`} className="flex min-h-[56px] items-center gap-3 border-b border-[#eceaf2] px-4 py-2">
-                <Ticket className="size-5 shrink-0" style={{ color: colourOf(t.color, i) }} />
+                <Ticket className="size-5 shrink-0" style={{ color: typeColour(types, t.id) }} />
                 <span className="min-w-0 flex-1">
                   <span className="block text-[15px] break-words">{t.title}</span>
-                  <span className="block text-[13px] text-[#6f6b80]">{t.duration} min{t.price ? "" : " · Free"}</span>
+                  <span className="block text-[13px] text-[#6f6b80]">{t.duration} min{t.price ? ` · ${formatMoney(t.price)}` : " · Free"}</span>
                 </span>
                 {!t.active && <span className="text-[13px] text-[#a29eb0]">Off</span>}
                 <ChevronRight className="size-4 text-[#a29eb0]" />
@@ -108,9 +125,9 @@ export default function BookingTab() {
 
           <h2 className="mt-6 mb-2 text-[13px] font-semibold text-[#6f6b80]">Availability</h2>
           <div className={`${cardCls} overflow-hidden`}>
-            <Row icon={<Clock />} label="Hours" value={availability.loading ? undefined : hours} href="/availability" />
-            <Row icon={<CalendarOff />} label="Days off" value={availability.loading ? undefined : daysOff ? `${daysOff} coming` : "None"} href="/availability#days-off" />
-            <Row icon={<Gauge />} label="Daily limit" value={limit === "No limit" ? limit : `${limit} a day`} onClick={() => setLimitOpen(true)} />
+            <Row icon={<Clock />} label="Hours" value={availability.loading || availability.failed ? undefined : hours} href="/availability" />
+            <Row icon={<CalendarOff />} label="Days off" value={availability.loading || availability.failed ? undefined : daysOff ? `${daysOff} coming` : "None"} href="/availability#days-off" />
+            <Row icon={<Gauge />} label="Daily limit" value={availability.loading || availability.failed ? undefined : limit === "No limit" ? limit : `${limit} a day`} onClick={() => availability.failed ? availability.retry() : !availability.loading && setLimitOpen(true)} />
             <Row icon={<CalendarDays />} label="Calendars" href="/settings/calendars" />
           </div>
         </>
@@ -119,7 +136,7 @@ export default function BookingTab() {
       {/* Step 3: one sheet for every link. */}
       <Sheet open={share} onClose={() => setShare(false)} title="Share">
         <div className="flex flex-col">
-          {[{ name: "Your page", url: page, c: "#5b5cf0" }, ...types.filter((t) => t.active).map((t, i) => ({ name: t.title, url: `${page}/${t.slug}`, c: colourOf(t.color, i) }))].map((l) => (
+          {[{ name: "Your page", url: page, c: "#5b5cf0" }, ...types.filter((t) => t.active).map((t) => ({ name: t.title, url: `${page}/${t.slug}`, c: typeColour(types, t.id) }))].map((l) => (
             <div key={l.url} className="flex min-h-[56px] items-center gap-3 border-b border-[#eceaf2]">
               <Ticket className="size-5 shrink-0" style={{ color: l.c }} />
               <span className="min-w-0 flex-1 truncate text-[15px]">{l.name}</span>

@@ -54,7 +54,7 @@ export default function MessagesPage() {
   const { profile, user } = useSession();
   const org = profile?.full_name || "You";
   const ws = useWorkspace(user);
-  const { rows: bookings } = useBookings();
+  const { rows: bookings, loading: counting } = useBookings();
   const [history, setHistory] = React.useState<Sent[]>([]);
   const loadHistory = React.useCallback(() => {
     if (isFirebaseConfigured) return void (user && fbApi<{ rows: Sent[] }>("/api/host?get=messages").then((j) => setHistory(j.rows)).catch(() => {}));
@@ -82,7 +82,7 @@ export default function MessagesPage() {
   });
   const v = useWatch({ control: form.control });
   const bodyRef = React.useRef<HTMLTextAreaElement | null>(null);
-  const preview = (v.body || "Your message preview appears here.").replace("{{invitee_name}}", "Amina").replace("{{start_time}}", "7:00 PM").replace("{{join_link}}", "zora.app/j/x7k2");
+  const preview = (v.body || "Your message preview appears here.").replaceAll("{{invitee_name}}", "Amina").replaceAll("{{start_time}}", "Friday, 4 December, 7:00 pm").replaceAll("{{join_link}}", "(their meeting link)");
 
   function insertVar(token: string) {
     const el = bodyRef.current;
@@ -130,7 +130,7 @@ export default function MessagesPage() {
                 <div className="flex flex-wrap gap-2">
                   {audiences.map((a) => (
                     <Chip type="button" key={a.v} selected={field.value === a.v} onClick={() => field.onChange(a.v)}>
-                      {a.label} · {a.n.toLocaleString()}
+                      {a.label}{counting ? "" : ` · ${a.n.toLocaleString()}`}
                     </Chip>
                   ))}
                 </div>

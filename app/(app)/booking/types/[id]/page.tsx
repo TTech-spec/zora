@@ -1,37 +1,29 @@
 "use client";
 import * as React from "react";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { ChevronRight, Copy, Link2, MoreHorizontal, Pencil, Share2, Ticket } from "lucide-react";
 import { toast } from "sonner";
 import { useBack } from "@/lib/nav";
-import { useEventTypes, useSession } from "@/lib/data";
+import { createEventType, useSession } from "@/lib/data";
+import { TYPE_COLOURS, typeColour } from "@/lib/booking-colour";
+import { LoadFailed, PageLoader } from "@/components/app/loader";
+import { TypeGone } from "@/components/app/booking-type-gone";
 import Link from "next/link";
-import { GROUPS, summary, useTypeSettings, type Group } from "@/components/app/booking-type-settings";
+import { GROUPS, summary, typeValues, useTypeEditor, type Group } from "@/components/app/booking-type-settings";
 import { Sheet } from "@/components/app/meeting-views";
 import { cardCls } from "@/components/app/contact-card";
 import { Switch } from "@/components/ui/switch";
 import { ZIcon } from "@/components/app/zora";
 
-const COLOURS = ["#5b5cf0", "#e5484d", "#f08c00", "#2f9e44", "#1c7ed6", "#ae3ec9", "#0ca678", "#d6336c", "#495057"];
-
-function useLocal<T>(key: string, init: T): [T, (v: T) => void] {
-  const [v, setV] = React.useState<T>(init);
-  React.useEffect(() => { try { const s = localStorage.getItem(key); if (s) setV(JSON.parse(s)); } catch {} }, [key]);
-  return [v, (n: T) => { setV(n); try { localStorage.setItem(key, JSON.stringify(n)); } catch {} }];
-}
-
 /** Flow 8 step 12: a booking type's page. Changes save as they are made. */
 export default function BookingTypePage() {
   const { id } = useParams<{ id: string }>();
   const back = useBack("/booking");
-  const { rows, setActive } = useEventTypes();
+  const router = useRouter();
+  const { t, s, edit, rows, loading, failed, retry, setActive, removeType } = useTypeEditor(id);
   const { profile } = useSession();
-  const t = rows.find((r) => r.id === id);
-  const i = rows.findIndex((r) => r.id === id);
-  const [shown, setShown] = useLocal(`zora:type-shown:${id}`, true);
-  const [colour, setColour] = useLocal<string | null>(`zora:type-colour:${id}`, null);
-  const [desc, setDesc] = useLocal<string | null>(`zora:type-desc:${id}`, null);
-  const [settings] = useTypeSettings(id);
+  const [removing, setRemoving] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
   const [share, setShare] = React.useState(false);
   const [menu, setMenu] = React.useState(false);
   const [nameOpen, setNameOpen] = React.useState(false);
@@ -39,14 +31,46 @@ export default function BookingTypePage() {
   const [draft, setDraft] = React.useState("");
   const [origin, setOrigin] = React.useState("");
   React.useEffect(() => setOrigin(window.location.origin), []);
-  if (!t) return <p className="text-[15px] text-[#6f6b80]">Loading…</p>;
+  if (loading && !t) return <PageLoader />;
+  if (failed) return <LoadFailed what="this booking type" onRetry={retry} />;
+  if (!t) return <TypeGone />;
 
-  const c = colour || t.color || COLOURS[i % COLOURS.length];
+  const c = typeColour(rows, t.id);
+  const shown = t.settings?.hidden !== true;
   const url = `${origin}/book/${profile?.username ?? ""}/${t.slug}`;
   const copy = () => navigator.clipboard.writeText(url).then(() => toast("Link copied", { duration: 2000 }));
-  const description = desc ?? t.description ?? "";
-  const groups = (Object.keys(GROUPS) as Group[]).map((g) => ({ g, label: GROUPS[g], value: summary(g, settings) }));
+  const description = t.description ?? "";
+  const groups = (Object.keys(GROUPS) as Group[]).map((g) => ({ g, label: GROUPS[g], value: summary(g, s) }));
   const row = "flex min-h-[56px] items-center gap-3 border-b border-[#eceaf2] px-4 last:border-0";
+
+  async function duplicate() {
+    if (!t || busy) return;
+    setMenu(false);
+    setBusy(true);
+    try {
+      let n = 2;
+      while (rows.some((r) => r.slug === `${t.slug}-${n}`)) n++;
+      const v = typeValues(s);
+      const made = await createEventType({ ...v, title: `${t.title} copy`, slug: `${t.slug.slice(0, 55)}-${n}`, description: t.description || undefined, capacity: v.capacity ?? undefined, currency: t.currency, settings: { ...t.settings, ...v.settings } });
+      toast.success("Copied");
+      if (made.id) router.push(`/booking/types/${made.id}`);
+    } catch (e) {
+      toast.error("Couldn’t copy it", { description: (e as Error).message });
+    }
+    setBusy(false);
+  }
+  async function remove() {
+    if (!t) return;
+    setBusy(true);
+    try {
+      await removeType(t.id);
+      toast.success("Deleted");
+      router.replace("/booking");
+    } catch (e) {
+      toast.error("Couldn’t delete it", { description: (e as Error).message });
+      setBusy(false);
+    }
+  }
 
   return (
     <div className="mx-auto w-full max-w-[430px] lg:mx-0 lg:max-w-2xl">
@@ -66,7 +90,7 @@ export default function BookingTypePage() {
           <button onClick={() => setShare(true)} className="h-9 rounded-full bg-[#5b5cf0] px-4 text-[13px] font-semibold text-white">Share</button>
         </div>
         <label className={row}><span className="flex-1 text-[15px]">Accepting bookings</span><Switch checked={t.active} onCheckedChange={(v) => setActive(t.id, v).catch((e: Error) => toast.error(e.message))} /></label>
-        <label className={row}><span className="flex-1 text-[15px]">Show on booking page</span><Switch checked={shown} onCheckedChange={setShown} /></label>
+        <label className={row}><span className="flex-1 text-[15px]">Show on booking page</span><Switch checked={shown} onCheckedChange={(v) => edit({ settings: { hidden: !v } })} /></label>
       </div>
 
       <div className={`${cardCls} relative mt-3 p-4 pr-12`}>
@@ -91,15 +115,15 @@ export default function BookingTypePage() {
 
       <Sheet open={menu} onClose={() => setMenu(false)}>
         <button onClick={() => { setMenu(false); setNameOpen(true); }} className="flex min-h-[56px] w-full items-center border-b border-[#eceaf2] text-[15px]">Name and colour</button>
-        <button onClick={() => { setMenu(false); toast("Duplicating comes with the server work"); }} className="flex min-h-[56px] w-full items-center border-b border-[#eceaf2] text-[15px]">Duplicate</button>
-        <button onClick={() => { setMenu(false); toast("Deleting comes with the server work"); }} className="flex min-h-[56px] w-full items-center text-[15px] text-[#e5484d]">Delete</button>
+        <button onClick={() => void duplicate()} className="flex min-h-[56px] w-full items-center border-b border-[#eceaf2] text-[15px]">Duplicate</button>
+        <button onClick={() => { setMenu(false); setRemoving(true); }} className="flex min-h-[56px] w-full items-center text-[15px] text-[#e5484d]">Delete</button>
       </Sheet>
 
       <Sheet open={nameOpen} onClose={() => setNameOpen(false)} title="Name and colour">
-        <p className="text-[15px]">{t.title}</p>
+        <input aria-label="Name" value={t.title} maxLength={120} onChange={(e) => edit({ title: e.target.value })} className="h-12 w-full rounded-[14px] border border-[#eceaf2] px-3 text-[15px]" />
         <div className="mt-4 grid grid-cols-9 gap-2">
-          {COLOURS.map((k) => (
-            <button key={k} aria-label={k} onClick={() => setColour(k)} className="aspect-square rounded-full" style={{ background: k, boxShadow: k === c ? "0 0 0 2px #fff, 0 0 0 4px #18162e" : undefined }} />
+          {TYPE_COLOURS.map((k) => (
+            <button key={k} aria-label={k} onClick={() => edit({ settings: { colour: k } })} className="aspect-square rounded-full" style={{ background: k, boxShadow: k === c ? "0 0 0 2px #fff, 0 0 0 4px #18162e" : undefined }} />
           ))}
         </div>
         <p className="mt-3 text-[13px] text-[#6f6b80]">The colour marks its bookings everywhere else.</p>
@@ -107,7 +131,13 @@ export default function BookingTypePage() {
 
       <Sheet open={editDesc} onClose={() => setEditDesc(false)} title="Description">
         <textarea value={draft} onChange={(e) => setDraft(e.target.value)} rows={5} className="w-full rounded-[14px] border border-[#eceaf2] p-3 text-[15px]" />
-        <button onClick={() => { setDesc(draft); setEditDesc(false); }} className="mt-3 h-12 w-full rounded-full bg-[#5b5cf0] text-[15px] font-semibold text-white">Done</button>
+        <button onClick={() => { edit({ description: draft.slice(0, 2000) }); setEditDesc(false); }} className="mt-3 h-12 w-full rounded-full bg-[#5b5cf0] text-[15px] font-semibold text-white">Done</button>
+      </Sheet>
+
+      <Sheet open={removing} onClose={() => setRemoving(false)} title={`Delete ${t.title}?`}>
+        <p className="text-[15px] text-[#6f6b80]">Its link stops working. Bookings already made stay as they are.</p>
+        <button disabled={busy} onClick={() => void remove()} className="mt-4 h-12 w-full rounded-full bg-[#e5484d] text-[15px] font-semibold text-white disabled:opacity-60">{busy ? "Deleting…" : "Delete"}</button>
+        <button onClick={() => setRemoving(false)} className="mt-2 h-12 w-full text-[15px]">Keep it</button>
       </Sheet>
     </div>
   );

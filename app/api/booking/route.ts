@@ -3,18 +3,13 @@ import { z } from "zod";
 import { adminDb, isFirebaseAdminConfigured } from "@/lib/firebase/admin";
 import { fbHost } from "@/lib/server/fb-host";
 import { clientIp, rateLimit } from "@/lib/server/security";
+import { dayIsFull, DEFAULT_TZ, defaultWeekly, hoursOn, limitOf, localParts, windowDaysOf, type WeeklyHours } from "@/lib/hours";
 
 export const dynamic = "force-dynamic";
 const noStore = { headers: { "Cache-Control": "no-store" } };
 const fail = (message: string, status = 400) => NextResponse.json({ error: message }, { status });
 type Doc = Record<string, unknown>;
-const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
-/** The date, weekday and minutes-past-midnight of an instant, as the host's clock shows it. */
-function localParts(at: Date, tz: string) {
-  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23", weekday: "long" }).formatToParts(at).map((x) => [x.type, x.value]));
-  return { ymd: `${p.year}-${p.month}-${p.day}`, day: p.weekday, mins: Number(p.hour) * 60 + Number(p.minute) };
-}
 /** A booking's call follows the booking: cancelled together, and back on if the host un-cancels it. */
 async function syncMeeting(bookingId: string, cancelled: boolean) {
   const ref = adminDb().collection("meetings").doc(bookingId);
@@ -44,7 +39,7 @@ export async function GET(request: Request) {
       {
         host: { id: p.id, full_name: d.full_name ?? null, username, avatar_url: d.avatar_url ?? null, headline: d.headline ?? null, bio: d.bio ?? null, languages: d.languages ?? null, website: d.website ?? null, timezone: a?.timezone ?? d.timezone ?? null },
         events: ev.docs.map((x) => x.data()).filter((e) => e.is_active).sort(byCreated),
-        availability: a ? { weekly: a.weekly, timezone: a.timezone, days_off: a.days_off ?? [] } : null,
+        availability: a ? { weekly: a.weekly, timezone: a.timezone, days_off: a.days_off ?? [], special: a.special ?? {} } : null,
       },
       noStore
     );
@@ -69,8 +64,18 @@ const post = z.discriminatedUnion("action", [
       bufferBefore: z.number().min(0).max(240), bufferAfter: z.number().min(0).max(240), minNoticeHours: z.number().min(0).max(24 * 60), questions: z.array(z.unknown()).max(30), settings: z.record(z.string(), z.unknown()),
     }),
   }),
+  z.object({
+    action: z.literal("updateEvent"),
+    id: z.string().min(4).max(80),
+    values: z.object({
+      title: z.string().trim().min(1).max(120), description: z.string().max(2000), duration: z.number().int().min(5).max(720), location: z.string().max(200), kind: z.string().max(40), capacity: z.number().int().min(1).max(1000).nullable(),
+      paid: z.boolean(), price: z.number().min(0), requiresApproval: z.boolean(), bufferBefore: z.number().min(0).max(240), bufferAfter: z.number().min(0).max(240), minNoticeHours: z.number().min(0).max(24 * 60),
+      questions: z.array(z.unknown()).max(30), settings: z.record(z.string(), z.unknown()),
+    }).partial(),
+  }),
+  z.object({ action: z.literal("deleteEvent"), id: z.string().min(4).max(80) }),
   z.object({ action: z.literal("setActive"), id: z.string().min(4).max(80), active: z.boolean() }),
-  z.object({ action: z.literal("saveAvailability"), weekly: hours, timezone: z.string().min(1).max(60), daysOff: z.array(z.string().regex(/^\d{4}-\d\d-\d\d$/)).max(400) }),
+  z.object({ action: z.literal("saveAvailability"), weekly: hours, timezone: z.string().min(1).max(60), daysOff: z.array(z.string().regex(/^\d{4}-\d\d-\d\d$/)).max(400), special: hours.optional(), dailyLimit: z.number().int().min(1).max(200).nullable().optional() }),
   z.object({ action: z.literal("setStatus"), id: z.string().min(4).max(80), status: z.enum(["pending_payment", "pending_approval", "confirmed", "cancelled", "completed", "no_show"]) }),
   z.object({ action: z.literal("whatsappSent"), id: z.string().min(4).max(80) }),
   z.object({
@@ -105,17 +110,19 @@ export async function POST(request: Request) {
     if (+start < Date.now() + (Number(et.min_notice_hours) || 0) * 3600000) return fail("Pick a later time");
     const host = String(et.owner_id);
     const av = (await db.collection("availability").doc(host).get()).data();
-    if (av) {
-      const tz = (av.timezone as string) || "Africa/Lagos";
-      const s = localParts(start, tz);
-      const e = localParts(end, tz);
-      if (((av.days_off as string[] | undefined) ?? []).includes(s.ymd)) return fail("The host is not available that day");
-      const ranges = ((av.weekly as Record<string, { from: string; to: string }[]> | undefined)?.[s.day]) ?? [];
-      const m = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
-      if (!(e.ymd === s.ymd && ranges.some((r) => s.mins >= m(r.from) && e.mins <= m(r.to)))) return fail("That time is outside the host’s working hours");
-    }
+    const tz = (av?.timezone as string | undefined) || DEFAULT_TZ;
+    const s = localParts(start, tz);
+    const e = localParts(end, tz);
+    // No saved hours means the usual Monday to Friday, 9 to 5: what the booking page shows.
+    const ranges = hoursOn(s.ymd, s.day, { weekly: (av?.weekly as WeeklyHours | undefined) ?? defaultWeekly, daysOff: av?.days_off, special: av?.special });
+    if (!ranges.length) return fail("The host is not available that day");
+    const m = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+    if (!(e.ymd === s.ymd && ranges.some((r) => s.mins >= m(r.from) && e.mins <= m(r.to)))) return fail("That time is outside the host’s working hours");
+    const settings = (et.settings ?? {}) as Record<string, unknown>;
+    const ahead = windowDaysOf(settings.window);
+    if (ahead && +start > Date.now() + (ahead + 1) * 864e5) return fail("That’s too far ahead. Pick an earlier day.");
     const ref = db.collection("bookings").doc();
-    const status = Number(et.price_minor) > 0 ? "pending_payment" : et.requires_approval ? "pending_approval" : "confirmed";
+    const status = et.requires_approval ? "pending_approval" : Number(et.price_minor) > 0 ? "pending_payment" : "confirmed";
     try {
       // Checked and saved together, so two people can't take the same time.
       await db.runTransaction(async (tx) => {
@@ -127,6 +134,8 @@ export async function POST(request: Request) {
         const clash = taken.docs.map((x) => x.data()).filter((x) => x.status !== "cancelled" && Date.parse(x.start_at) < to && Date.parse(x.end_at) > from);
         const sameSlot = clash.filter((x) => x.event_type_id === b.eventTypeId && Date.parse(x.start_at) === +start).length;
         if (clash.length > sameSlot || sameSlot >= seats) throw new Error("taken");
+        const booked = taken.docs.map((x) => x.data() as { status: string; start_at: string; event_type_id: string });
+        if (dayIsFull(s.ymd, tz, booked, b.eventTypeId, limitOf(av?.daily_limit), limitOf(settings.dailyLimit))) throw new Error("full");
         tx.set(ref, {
           id: ref.id, event_type_id: b.eventTypeId, event_title: et.title ?? "Booking", host_id: host, invitee_name: b.name, invitee_email: b.email.toLowerCase(), invitee_phone: b.phone ?? null, answers: b.answers ?? {},
           start_at: start.toISOString(), end_at: end.toISOString(), status, amount_minor: Number(et.price_minor) || 0, currency: et.currency ?? "NGN", payment_method: b.method ?? null, whatsapp_sent_at: null, confirmation_sent_at: null, created_at: now,
@@ -134,6 +143,7 @@ export async function POST(request: Request) {
       });
     } catch (e) {
       if ((e as Error).message === "taken") return fail("Someone just booked this time. Please pick another.", 409);
+      if ((e as Error).message === "full") return fail("That day is fully booked. Please pick another.", 409);
       throw e;
     }
     return NextResponse.json({ id: ref.id });
@@ -166,7 +176,11 @@ export async function POST(request: Request) {
     return NextResponse.json({ id: ref.id });
   }
   if (b.action === "saveAvailability") {
-    await db.collection("availability").doc(me.uid).set({ owner_id: me.uid, weekly: b.weekly, timezone: b.timezone, days_off: b.daysOff, updated_at: now });
+    await db.collection("availability").doc(me.uid).set(
+      { owner_id: me.uid, weekly: b.weekly, timezone: b.timezone, days_off: b.daysOff, ...(b.special ? { special: b.special } : {}), ...(b.dailyLimit !== undefined ? { daily_limit: b.dailyLimit } : {}), updated_at: now },
+      // Only the fields named here change, and each is replaced whole (a removed day is really gone).
+      { mergeFields: ["owner_id", "weekly", "timezone", "days_off", ...(b.special ? ["special"] : []), ...(b.dailyLimit !== undefined ? ["daily_limit"] : []), "updated_at"] }
+    );
     return NextResponse.json({ ok: true });
   }
   if (b.action === "saveProfile") {
@@ -183,10 +197,21 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true });
   }
   // The rest change one of the host's own records.
-  const ref = db.collection(b.action === "setActive" ? "event_types" : "bookings").doc(b.id);
+  const ref = db.collection(b.action === "setActive" || b.action === "updateEvent" || b.action === "deleteEvent" ? "event_types" : "bookings").doc(b.id);
   const cur = (await ref.get()).data();
   if (!cur || (cur.owner_id ?? cur.host_id) !== me.uid) return fail("Not found", 404);
   if (b.action === "setActive") await ref.update({ is_active: b.active });
+  // Bookings already made keep their name and time; only the link stops.
+  else if (b.action === "deleteEvent") await ref.delete();
+  else if (b.action === "updateEvent") {
+    const v = b.values;
+    const patch: Doc = {
+      title: v.title, description: v.description, duration_min: v.duration, location: v.location, kind: v.kind, capacity: v.capacity, requires_approval: v.requiresApproval,
+      price_minor: v.paid === undefined ? undefined : v.paid ? Math.round((v.price ?? 0) * 100) : 0,
+      buffer_before: v.bufferBefore, buffer_after: v.bufferAfter, min_notice_hours: v.minNoticeHours, questions: v.questions, settings: v.settings,
+    };
+    await ref.update({ ...Object.fromEntries(Object.entries(patch).filter(([, x]) => x !== undefined)), updated_at: now });
+  }
   else if (b.action === "setStatus") {
     await ref.update({ status: b.status });
     if (b.status === "cancelled" || cur.status === "cancelled") await syncMeeting(b.id, b.status === "cancelled");

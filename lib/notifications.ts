@@ -6,7 +6,7 @@ import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { isFirebaseConfigured } from "@/lib/firebase/config";
 import { fbAuth, fbDb } from "@/lib/firebase/client";
 import { collection, doc, getDoc, onSnapshot, query, setDoc, updateDoc, where, writeBatch } from "firebase/firestore";
-import { first, fmtDay, fmtTime, nextStart, reload as reloadZora, useZora } from "@/lib/zora";
+import { first, fmtDay, fmtTime, isOver, nextStart, reload as reloadZora, useZora } from "@/lib/zora";
 
 export type Notif = { id: string; kind: "booked" | "cancelled" | "joined" | "message" | "starting" | "request" | "invite" | "reply" | "moved" | "calling" | "item"; title: string; body: string | null; href: string | null; read_at: string | null; created_at: string; live?: boolean };
 export type NotifPrefs = { bookings: boolean; meetings: boolean; starting: boolean; joins: boolean };
@@ -122,7 +122,7 @@ export function useNotifications() {
     const at = (iso: string) => iso;
     const list: Notif[] = [
       ...z.meetings
-        .filter((m) => !m.cancelled_at && !m.ended_at && m.scheduled_for)
+        .filter((m) => !m.cancelled_at && !isOver(m) && m.scheduled_for)
         .map((m) => ({ m, start: nextStart(m, now) }))
         .filter((x) => x.start !== null && x.start - now < 15 * 60e3 && x.start - now > -10 * 60e3)
         .map((x) => ({ id: `soon-${x.m.room}`, kind: "starting" as const, title: `${x.m.title} ${x.start! <= now ? "is starting now" : `starts in ${Math.round((x.start! - now) / 60e3)} min`}`, body: null, href: `/room/${x.m.room}`, read_at: null, created_at: new Date(x.start!).toISOString(), live: true })),
@@ -145,7 +145,7 @@ export function useNotifications() {
     if (!isFirebaseConfigured || !z.me) return [];
     const now = Date.now();
     return z.meetings
-      .filter((m) => !m.cancelled_at && !m.ended_at && m.scheduled_for)
+      .filter((m) => !m.cancelled_at && !isOver(m) && m.scheduled_for)
       .map((m) => ({ m, start: nextStart(m, now) }))
       .filter((x) => x.start !== null && x.start - now < 15 * 60e3 && x.start - now > -10 * 60e3)
       .map((x) => ({ id: `soon-${x.m.room}`, kind: "starting" as const, title: `${x.m.title} ${x.start! <= now ? "is starting now" : `starts in ${Math.round((x.start! - now) / 60e3)} min`}`, body: null, href: `/room/${x.m.room}`, read_at: null, created_at: new Date(x.start!).toISOString(), live: true }));

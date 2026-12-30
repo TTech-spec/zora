@@ -6,10 +6,9 @@ import { Link2, Ticket, X } from "lucide-react";
 import { toast } from "sonner";
 import { createEventType, useSession } from "@/lib/data";
 import { cardCls } from "@/components/app/contact-card";
-import { AvailabilityScreen, DetailsScreen, GROUPS, summary, useTypeSettings, type TypeSettings } from "@/components/app/booking-type-settings";
+import { AvailabilityScreen, DetailsScreen, GROUPS, summary, typeValues, useTypeSettings, type TypeSettings } from "@/components/app/booking-type-settings";
 
 const COLOURS = ["#5b5cf0", "#e5484d", "#f08c00", "#2f9e44", "#1c7ed6", "#ae3ec9", "#0ca678", "#d6336c", "#495057"];
-const mins = (v: string) => (/hour/.test(v) ? parseFloat(v) * 60 || 60 : parseInt(v) || 0);
 const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "meeting";
 
 /** Flow 8 steps 26–29: creating a type, three steps with a progress bar. Closing midway keeps a draft. */
@@ -29,13 +28,11 @@ export default function NewBookingType() {
   async function create() {
     setBusy(true);
     const slug = slugify(name);
+    const values = typeValues(s);
     try {
       const r = await createEventType({
-        title: name.trim(), slug, description: desc || undefined, duration: mins(s.duration), location: s.location, kind: Number(s.seats) > 1 ? "group" : "one_on_one",
-        capacity: Number(s.seats) > 1 ? Number(s.seats) : undefined, paid: s.paid, price: parseFloat(s.price) || 0, currency: "GBP", requiresApproval: s.approval,
-        bufferBefore: mins(s.bufferBefore), bufferAfter: mins(s.bufferAfter), minNoticeHours: mins(s.notice) / 60, questions: s.questions, settings: s as unknown as Record<string, unknown>,
+        ...values, title: name.trim(), slug, description: desc || undefined, capacity: values.capacity ?? undefined, currency: "NGN", settings: { ...values.settings, colour },
       });
-      if (r.id) { localStorage.setItem(`zora:type-settings:${r.id}`, JSON.stringify(s)); localStorage.setItem(`zora:type-colour:${r.id}`, JSON.stringify(colour)); }
       localStorage.removeItem("zora:type-draft"); localStorage.removeItem("zora:type-settings:draft");
       setMade({ id: r.id, slug });
     } catch (e) { toast.error("Couldn’t create it", { description: (e as Error).message }); }

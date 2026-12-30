@@ -7,9 +7,10 @@ export function typeColour(types: EventTypeRow[], titleOrId: string): string {
   const i = types.findIndex((t) => t.id === titleOrId || t.title === titleOrId);
   if (i < 0) return TYPE_COLOURS[0];
   const t = types[i];
+  if (typeof t.settings?.colour === "string") return t.settings.colour;
   try {
     const picked = typeof window !== "undefined" ? localStorage.getItem(`zora:type-colour:${t.id}`) : null;
     if (picked) return JSON.parse(picked);
   } catch {}
-  return t.color && t.color.startsWith("#") ? t.color : TYPE_COLOURS[i % TYPE_COLOURS.length];
+  return TYPE_COLOURS[i % TYPE_COLOURS.length];
 }

@@ -1,4 +1,5 @@
 "use client";
+import { RowsLoader } from "@/components/app/loader";
 import * as React from "react";
 import { Switch } from "@/components/ui/switch";
 import Link from "next/link";
@@ -57,6 +58,7 @@ export function NotificationList({ n, onNavigate, cards = false }: { n: Hook; on
           </button>
         ))}
       </div>
+      {n.loading && list.length === 0 && <RowsLoader rows={3} />}
       {!n.loading && list.length === 0 && (
         <div className="flex flex-col items-center gap-3 px-6 py-10 text-center">
           <span className="grid size-16 place-items-center rounded-full bg-surface">

@@ -1,4 +1,5 @@
 "use client";
+import { PageLoader } from "@/components/app/loader";
 import * as React from "react";
 import Link from "next/link";
 import { toast } from "sonner";
@@ -41,11 +42,11 @@ export default function PeoplePage() {
   const [chosen, setChosen] = React.useState<string[]>([]);
   const [groupSheet, setGroupSheet] = React.useState(false);
   const [addOpen, setAddOpen] = React.useState(false);
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     setNow(Date.now());
     if (new URLSearchParams(window.location.search).get("tab") === "groups") setTab("groups");
   }, []);
-  if (now === null) return <div className="min-h-[60vh]" aria-busy />;
+  if (now === null || z.loading) return <PageLoader />;
 
   // For each person: the meeting that is next with them, or the last one you had.
   const info = (c: Contact) => {

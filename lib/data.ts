@@ -13,6 +13,7 @@ import { fbApi } from "@/lib/firebase/api";
 import { doc, getDoc } from "firebase/firestore";
 import { currentOwnerId, forgetTeams, readActing, useWorkspace } from "@/lib/team";
 import { type BookingStatus } from "@/lib/mock-data";
+import { defaultWeekly, hoursOn, limitOf, windowDaysOf, type Span, type WeeklyHours } from "@/lib/hours";
 
 export type EventTypeRow = {
   id: string;
@@ -34,6 +35,11 @@ export type EventTypeRow = {
   minNoticeHours?: number;
   questions?: EventQuestion[];
   settings?: Record<string, unknown>;
+  /** How many days ahead it can be booked. */
+  windowDays?: number | null;
+  /** Changed on its page since it was made. */
+  edited?: boolean;
+  requiresApproval?: boolean;
 };
 export type EventQuestion = { label: string; type: "text" | "dropdown" | "checkbox" | "file"; required: boolean };
 
@@ -54,7 +60,7 @@ export type BookingRow = {
 };
 
 export type Profile = { id: string; full_name: string | null; username: string | null; timezone: string | null; industry?: string | null; avatar_url?: string | null; headline?: string | null; bio?: string | null; languages?: string | null; website?: string | null; calendar_ics_url?: string | null };
-export type WeeklyHours = Record<string, { from: string; to: string }[]>;
+export type { WeeklyHours };
 
 const colors = ["bg-chart-2", "bg-chart-3", "bg-chart-4", "bg-chart-5", "bg-chart-1"];
 
@@ -75,6 +81,8 @@ type DbEventType = {
   min_notice_hours?: number | null;
   questions?: EventQuestion[] | null;
   settings?: Record<string, unknown> | null;
+  updated_at?: string | null;
+  requires_approval?: boolean | null;
 };
 const fromDbEvent = (e: DbEventType, i: number): EventTypeRow => ({
   id: e.id,
@@ -94,6 +102,9 @@ const fromDbEvent = (e: DbEventType, i: number): EventTypeRow => ({
   minNoticeHours: e.min_notice_hours ?? 0,
   questions: Array.isArray(e.questions) ? e.questions : [],
   settings: e.settings ?? {},
+  windowDays: windowDaysOf(e.settings?.window),
+  edited: !!e.updated_at,
+  requiresApproval: !!e.requires_approval,
 });
 
 /** Current user + profile. `live` is true when real data is in use. */
@@ -202,6 +213,17 @@ export function useSession() {
   return { ...state, live: !!state.user };
 }
 
+/** Reading again after it failed. `failed` is never the same as having nothing. */
+function useRetry() {
+  const [failed, setFailed] = React.useState(false);
+  const [tick, setTick] = React.useState(0);
+  const retry = React.useCallback(() => (setFailed(false), setTick((t) => t + 1)), []);
+  return { failed, setFailed, tick, retry };
+}
+
+/** The change to a booking type still on its way to the server: reading waits for it, so it never comes back undone. */
+let savingType: Promise<unknown> = Promise.resolve();
+
 /** Nothing read yet, which is not the same as having none. */
 const NONE: never[] = [];
 
@@ -212,17 +234,21 @@ export function useEventTypes() {
   const owner = ws.ownerId;
   const [rows, setRows] = React.useState<EventTypeRow[]>(() => recall("events") ?? NONE);
   const [loading, setLoading] = React.useState(() => !recall("events"));
+  const { failed, setFailed, tick, retry } = useRetry();
   React.useEffect(() => void (rows !== NONE && remember("events", rows)), [rows]);
   const live = !!user;
 
   React.useEffect(() => {
     if (sessionLoading) return;
     if (isFirebaseConfigured && user) {
-      void fbBooking<{ rows: DbEventType[] }>(null, "?mine=events")
-        .then((j) => setRows(j.rows.map(fromDbEvent)))
-        .catch((e) => reportDbError("event types", e as Error))
-        .finally(() => setLoading(false));
-      return;
+      let alive = true;
+      setLoading(!recall("events"));
+      void savingType
+        .then(() => fbBooking<{ rows: DbEventType[] }>(null, "?mine=events"))
+        .then((j) => alive && setRows(j.rows.map(fromDbEvent)))
+        .catch((e) => (console.error("[Zora] booking types", e), alive && setFailed(true)))
+        .finally(() => alive && setLoading(false));
+      return () => void (alive = false);
     }
     const supabase = getSupabase();
     if (!supabase || !user) {
@@ -240,7 +266,7 @@ export function useEventTypes() {
         setRows(((data as DbEventType[]) ?? []).map(fromDbEvent));
         setLoading(false);
       });
-  }, [sessionLoading, user, owner]);
+  }, [sessionLoading, user, owner, tick, setFailed]);
 
   const setActive = React.useCallback(
     async (id: string, active: boolean) => {
@@ -254,7 +280,21 @@ export function useEventTypes() {
     },
     [live]
   );
-  return { rows, loading, live, setActive };
+  /** Shows the change at once and saves it; throws if it couldn't be saved. */
+  const update = React.useCallback(async (id: string, show: Partial<EventTypeRow>, values: Record<string, unknown> | null) => {
+    setRows((r) => r.map((e) => (e.id === id ? { ...e, ...show, edited: true } : e)));
+    if (values) {
+      const p = savingType.then(() => fbBooking({ action: "updateEvent", id, values }));
+      savingType = p.catch(() => {});
+      await p;
+    }
+  }, []);
+  const removeType = React.useCallback(async (id: string) => {
+    await fbBooking({ action: "deleteEvent", id });
+    setRows((r) => r.filter((e) => e.id !== id));
+  }, []);
+  // Something that failed to load but is still remembered is worth showing.
+  return { rows, loading, failed: failed && rows === NONE, retry, live, setActive, update, removeType };
 }
 
 export async function createEventType(values: {
@@ -311,16 +351,18 @@ export function useBookings() {
   const owner = ws.ownerId;
   const [rows, setRows] = React.useState<BookingRow[]>(() => recall("bookings") ?? NONE);
   const [loading, setLoading] = React.useState(() => !recall("bookings"));
+  const { failed, setFailed, tick, retry } = useRetry();
   React.useEffect(() => void (rows !== NONE && remember("bookings", rows)), [rows]);
   const live = !!user;
 
   React.useEffect(() => {
     if (sessionLoading) return;
     if (isFirebaseConfigured && user) {
+      setLoading(!recall("bookings"));
       type F = { id: string; invitee_name: string; invitee_email: string; event_title?: string; start_at: string; status: BookingStatus; amount_minor: number; payment_method: string | null; invitee_phone?: string | null; whatsapp_sent_at?: string | null; answers?: Record<string, string | boolean> | null };
       void fbBooking<{ rows: F[] }>(null, "?mine=bookings")
         .then((j) => setRows(j.rows.map((b) => ({ id: b.id, name: b.invitee_name, email: b.invitee_email, event: b.event_title ?? "Booking", start: b.start_at, status: b.status, amount: Number(b.amount_minor), method: b.payment_method ?? undefined, phone: b.invitee_phone ?? null, whatsappSentAt: b.whatsapp_sent_at ?? null, answers: b.answers ?? null }))))
-        .catch((e) => reportDbError("bookings", e as Error))
+        .catch((e) => (console.error("[Zora] bookings", e), setFailed(true)))
         .finally(() => setLoading(false));
       return;
     }
@@ -355,7 +397,7 @@ export function useBookings() {
         );
         setLoading(false);
       });
-  }, [sessionLoading, user, owner]);
+  }, [sessionLoading, user, owner, tick, setFailed]);
 
   const setStatus = React.useCallback(
     async (id: string, status: BookingStatus) => {
@@ -381,44 +423,41 @@ export function useBookings() {
     },
     [live, rows]
   );
-  return { rows, loading, live, setStatus };
+  return { rows, loading, failed: failed && rows === NONE, retry, live, setStatus };
 }
-
-export const defaultWeekly: WeeklyHours = {
-  Monday: [{ from: "09:00", to: "17:00" }],
-  Tuesday: [{ from: "09:00", to: "17:00" }],
-  Wednesday: [{ from: "09:00", to: "17:00" }],
-  Thursday: [{ from: "09:00", to: "17:00" }],
-  Friday: [{ from: "09:00", to: "17:00" }],
-  Saturday: [],
-  Sunday: [],
-};
 
 export function useAvailability() {
   const { user, loading: sessionLoading0 } = useSession();
   const ws = useWorkspace(user);
   const sessionLoading = sessionLoading0 || !ws.ready;
   const owner = ws.ownerId ?? user?.id;
-  type Hours = { weekly: WeeklyHours; timezone: string; daysOff: string[] };
+  type Hours = { weekly: WeeklyHours; timezone: string; daysOff: string[]; special: Record<string, Span[]>; dailyLimit: number | null };
+  const { failed, setFailed, tick, retry } = useRetry();
   const [weekly, setWeekly] = React.useState<WeeklyHours>(() => recall<Hours>("hours")?.weekly ?? defaultWeekly);
   const [timezone, setTimezone] = React.useState(() => recall<Hours>("hours")?.timezone ?? "Africa/Lagos");
   const [daysOff, setDaysOff] = React.useState<string[]>(() => recall<Hours>("hours")?.daysOff ?? []);
+  const [special, setSpecial] = React.useState<Record<string, Span[]>>(() => recall<Hours>("hours")?.special ?? {});
+  const [dailyLimit, setDailyLimit] = React.useState<number | null>(() => recall<Hours>("hours")?.dailyLimit ?? null);
   const [loading, setLoading] = React.useState(() => !recall("hours"));
-  React.useEffect(() => void (!loading && remember("hours", { weekly, timezone, daysOff })), [loading, weekly, timezone, daysOff]);
+  React.useEffect(() => void (!loading && !failed && remember("hours", { weekly, timezone, daysOff, special, dailyLimit })), [loading, failed, weekly, timezone, daysOff, special, dailyLimit]);
   const live = !!user;
   React.useEffect(() => {
     if (sessionLoading) return;
     if (!user) return setLoading(false);
-    if (isFirebaseConfigured)
-      return void fbBooking<{ row: { weekly: WeeklyHours; timezone: string; days_off?: string[] } | null }>(null, "?mine=availability")
+    if (isFirebaseConfigured) {
+      setLoading(!recall("hours"));
+      return void fbBooking<{ row: { weekly: WeeklyHours; timezone: string; days_off?: string[]; special?: Record<string, Span[]>; daily_limit?: number | null } | null }>(null, "?mine=availability")
         .then(({ row }) => {
           if (!row) return;
           setWeekly(row.weekly);
           setTimezone(row.timezone);
           setDaysOff(row.days_off ?? []);
+          setSpecial(row.special ?? {});
+          setDailyLimit(limitOf(row.daily_limit));
         })
-        .catch(() => {})
+        .catch((e) => (console.error("[Zora] hours", e), setFailed(true)))
         .finally(() => setLoading(false));
+    }
     getSupabase()
       ?.from("availability")
       .select("*")
@@ -432,11 +471,11 @@ export function useAvailability() {
         }
         setLoading(false);
       });
-  }, [sessionLoading, user, owner]);
-  const save = React.useCallback(async () => {
+  }, [sessionLoading, user, owner, tick, setFailed]);
+  const save = React.useCallback(async (patch: Partial<Hours> = {}) => {
     if (isFirebaseConfigured) {
       if (!live) return { live: false };
-      await fbBooking({ action: "saveAvailability", weekly, timezone, daysOff });
+      await fbBooking({ action: "saveAvailability", weekly, timezone, daysOff, special, dailyLimit, ...patch });
       return { live: true };
     }
     const supabase = getSupabase();
@@ -444,20 +483,21 @@ export function useAvailability() {
     const { error } = await supabase.from("availability").upsert({ owner_id: owner ?? user.id, weekly, timezone, days_off: daysOff, updated_at: new Date().toISOString() });
     if (error) throw error;
     return { live: true };
-  }, [live, user, owner, weekly, timezone, daysOff]);
-  return { weekly, setWeekly, timezone, setTimezone, daysOff, setDaysOff, save, live, loading };
+  }, [live, user, owner, weekly, timezone, daysOff, special, dailyLimit]);
+  return { weekly, setWeekly, timezone, setTimezone, daysOff, setDaysOff, special, setSpecial, dailyLimit, setDailyLimit, save, live, loading, failed: failed && !recall("hours"), retry };
 }
 
 /* ---------- Public booking pages ---------- */
 
-export type PublicHost = { id: string | null; name: string; avatar?: string | null; headline?: string | null; bio?: string | null; languages?: string | null; website?: string | null; username: string; timezone: string; events: EventTypeRow[]; weekly: WeeklyHours; daysOff: string[]; live: boolean };
+export type PublicHost = { id: string | null; name: string; avatar?: string | null; headline?: string | null; bio?: string | null; languages?: string | null; website?: string | null; username: string; timezone: string; events: EventTypeRow[]; weekly: WeeklyHours; daysOff: string[]; special?: Record<string, Span[]>; live: boolean };
 
+/** null: nobody has this link. Throws when it couldn’t be read, which is not the same thing. */
 export async function loadPublicHost(username: string): Promise<PublicHost | null> {
   if (isFirebaseConfigured) {
-    const j = await fbBooking<{ host: Profile | null; events?: DbEventType[]; availability?: { weekly: WeeklyHours; timezone: string; days_off: string[] } | null }>(null, `?host=${encodeURIComponent(username.toLowerCase())}`).catch(() => null);
-    const p = j?.host;
+    const j = await fbBooking<{ host: Profile | null; events?: DbEventType[]; availability?: { weekly: WeeklyHours; timezone: string; days_off: string[]; special?: Record<string, Span[]> } | null }>(null, `?host=${encodeURIComponent(username.toLowerCase())}`);
+    const p = j.host;
     if (!p) return null;
-    return { id: p.id, name: p.full_name ?? p.username ?? username, avatar: p.avatar_url ?? null, headline: p.headline ?? null, bio: p.bio ?? null, languages: p.languages ?? null, website: p.website ?? null, username: p.username ?? username, timezone: j?.availability?.timezone ?? p.timezone ?? "Africa/Lagos", events: (j?.events ?? []).map(fromDbEvent), weekly: j?.availability?.weekly ?? defaultWeekly, daysOff: j?.availability?.days_off ?? [], live: true };
+    return { id: p.id, name: p.full_name ?? p.username ?? username, avatar: p.avatar_url ?? null, headline: p.headline ?? null, bio: p.bio ?? null, languages: p.languages ?? null, website: p.website ?? null, username: p.username ?? username, timezone: j.availability?.timezone ?? p.timezone ?? "Africa/Lagos", events: (j.events ?? []).map(fromDbEvent), weekly: j.availability?.weekly ?? defaultWeekly, daysOff: j.availability?.days_off ?? [], special: j.availability?.special ?? {}, live: true };
   }
   const supabase = getSupabase();
   if (supabase) {
@@ -494,12 +534,12 @@ export async function loadPublicHost(username: string): Promise<PublicHost | nul
   };
 }
 
-export async function loadBusy(hostId: string | null, from: Date, to: Date): Promise<{ start: number; end: number }[]> {
+export async function loadBusy(hostId: string | null, from: Date, to: Date, typeId?: string): Promise<{ start: number; end: number }[]> {
   const supabase = getSupabase();
   if ((!supabase && !isFirebaseConfigured) || !hostId) return [];
   // Server route adds the host's own calendar (Google/Outlook/iPhone) busy times.
   try {
-    const res = await fetch(`/api/busy?host=${hostId}&from=${from.toISOString()}&to=${to.toISOString()}`);
+    const res = await fetch(`/api/busy?host=${hostId}&from=${from.toISOString()}&to=${to.toISOString()}${typeId ? `&type=${typeId}` : ""}`);
     const j = (await res.json()) as { busy?: { start: number; end: number }[]; calendar?: string };
     if (res.ok && j.busy && j.calendar !== "not_configured") return j.busy;
   } catch {}
@@ -514,13 +554,13 @@ const dayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frida
  * Open slots for one calendar day. Times are interpreted in the host's timezone
  * (the app uses Africa/Lagos, UTC+1, by default; other offsets come from Intl).
  */
-export function slotsForDay(date: Date, weekly: WeeklyHours, duration: number, busy: { start: number; end: number }[], hostTz: string, daysOff: string[] = [], rules: { bufferBefore?: number; bufferAfter?: number; minNoticeHours?: number } = {}): Date[] {
+export function slotsForDay(date: Date, weekly: WeeklyHours, duration: number, busy: { start: number; end: number }[], hostTz: string, daysOff: string[] = [], rules: { bufferBefore?: number; bufferAfter?: number; minNoticeHours?: number; windowDays?: number | null; special?: Record<string, Span[]> } = {}): Date[] {
   const before = (rules.bufferBefore ?? 0) * 60000;
   const after = (rules.bufferAfter ?? 0) * 60000;
   const lead = Math.max(60, (rules.minNoticeHours ?? 0) * 60) * 60000;
   const ymd = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-  if (daysOff.includes(ymd)) return [];
-  const ranges = weekly[dayNames[date.getDay()]] ?? [];
+  if (rules.windowDays && +date > Date.now() + rules.windowDays * 864e5) return [];
+  const ranges = hoursOn(ymd, dayNames[date.getDay()], { weekly, daysOff, special: rules.special });
   const offsetMin = tzOffsetMinutes(hostTz, date);
   const out: Date[] = [];
   const now = Date.now();

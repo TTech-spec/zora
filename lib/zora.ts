@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { getSupabase } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { loadTeams } from "@/lib/team";
+import { dateKey, isOver, nextOccurrence, nextStart } from "@/lib/occurrence";
 import { isFirebaseConfigured } from "@/lib/firebase/config";
 import { fbApi } from "@/lib/firebase/api";
 import { fbInsert, fbLoad, fbProfileByUsername, fbRemove, fbUpdate } from "@/lib/firebase/store";
@@ -67,7 +68,7 @@ export type Me = { id: string; self: string; role: "owner" | "host" | "helper"; 
 
 type Tables = { meetings: Meeting[]; meeting_invites: Invite[]; meet_requests: MeetRequest[]; items: Item[]; contacts: Contact[]; groups: Group[]; group_members: GroupMember[] };
 type TableName = keyof Tables;
-type State = Tables & { me: Me | null; loading: boolean; demo: boolean; /** People who added me and are waiting for my answer. */ contact_requests: Contact[] };
+type State = Tables & { me: Me | null; loading: boolean; demo: boolean; /** Reading failed (usually no connection): what is on screen may be out of date or missing. */ failed?: boolean; /** People who added me and are waiting for my answer. */ contact_requests: Contact[] };
 
 const TABLES: TableName[] = ["meetings", "meeting_invites", "meet_requests", "items", "contacts", "groups", "group_members"];
 const empty: Tables = { meetings: [], meeting_invites: [], meet_requests: [], items: [], contacts: [], groups: [], group_members: [] };
@@ -190,10 +191,11 @@ async function reloadFirebase() {
     const contact_requests = next.contacts.filter((c) => c.owner_id !== user.uid && c.status === "pending" && toMe(c.email));
     next.contacts = next.contacts.filter((c) => c.owner_id === user.uid);
     next.items = next.items.map((i) => (i.owner_id !== user.uid ? { ...i, assignee_name: null, given_by: i.meeting_title || "someone" } : i));
-    set({ ...next, contact_requests, me, loading: false, demo: false });
+    set({ ...next, contact_requests, me, loading: false, demo: false, failed: false });
   } catch (e) {
-    toast.error("Couldn’t load your meetings", { description: (e as Error).message });
-    set({ ...empty, me: null, loading: false, demo: false });
+    // Keep what is already on screen: a dropped connection must not look like an empty account.
+    console.error("[Zora] loading failed", e);
+    set({ loading: false, failed: true });
   }
 }
 
@@ -520,32 +522,8 @@ export const deleteGroup = (id: string) => remove("groups", id);
 
 /* ---------- helpers shared by the screens ---------- */
 
-const STEP: Record<Repeats, number> = { never: 0, daily: 1, weekly: 7, biweekly: 14, monthly: 30 };
-export const dateKey = (t: number | Date) => {
-  const d = new Date(t);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-};
-/** The series date (before any one-off move) that is next up. */
-export function nextOccurrence(m: Meeting, from = Date.now()): number | null {
-  if (!m.scheduled_for) return null;
-  const len = m.duration_min * 60000;
-  const d = new Date(m.scheduled_for);
-  const actual = () => Date.parse(m.overrides?.[dateKey(d)] ?? d.toISOString());
-  if (m.repeats === "never") return d.getTime();
-  for (let i = 0; i < 400 && actual() + len <= from; i++) {
-    if (m.repeats === "monthly") d.setMonth(d.getMonth() + 1);
-    else d.setDate(d.getDate() + STEP[m.repeats]);
-  }
-  return d.getTime();
-}
-/** When a meeting next happens: repeating meetings roll forward, and a one-off move wins for its date. */
-export function nextStart(m: Meeting, from = Date.now()): number | null {
-  const occ = nextOccurrence(m, from);
-  if (occ === null) return null;
-  const moved = m.overrides?.[dateKey(occ)];
-  return moved ? Date.parse(moved) : occ;
-}
-export const isPast = (m: Meeting, from = Date.now()) => !!m.ended_at || (m.repeats === "never" && !!m.scheduled_for && Date.parse(m.scheduled_for) + m.duration_min * 60000 < from);
+export { dateKey, nextOccurrence, nextStart, isOver };
+export const isPast = (m: Meeting, from = Date.now()) => isOver(m) || (m.repeats === "never" && !!m.scheduled_for && Date.parse(m.scheduled_for) + m.duration_min * 60000 < from);
 export const repeatLabel = (m: Meeting) => {
   if (m.repeats === "never" || !m.scheduled_for) return "";
   if (m.repeats === "daily") return "every day";

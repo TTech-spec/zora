@@ -36,11 +36,15 @@ export async function POST(request: Request) {
     const m = (await db.collection("meetings").doc(room).get()).data() as Doc | undefined;
     if (!m || m.host_id !== me.uid) return NextResponse.json({ ok: false, reason: "not_host" }, { status: 403 });
     const invites = await db.collection("meeting_invites").where("room", "==", room).get();
-    const emails = [...new Set(invites.docs.filter((d) => d.data().status !== "declined").map((d) => s(d.data().email)?.toLowerCase()).filter(Boolean) as string[])];
+    const coming = invites.docs.map((d) => d.data()).filter((i) => i.status !== "declined");
+    const emails = [...new Set(coming.map((i) => s(i.email)?.toLowerCase()).filter(Boolean) as string[])];
+    const accepted = new Set(coming.filter((i) => i.status === "accepted").map((i) => s(i.email)?.toLowerCase()));
     const bucket = Math.floor(Date.now() / 180_000); // once per person every 3 minutes
     for (const e of emails) {
       const uid = await fbUidByEmail(e);
       if (!uid || uid === me.uid || !(await fbWants(uid, "starting"))) continue;
+      // "Who can ring me: Nobody" still lets meetings they said yes to ring.
+      if (!accepted.has(e) && (await db.collection("profiles").doc(uid).get()).data()?.who_rings === "Nobody") continue;
       const fresh = await fbNotify(uid, { kind: "calling", title: `${me.name ?? "Someone"} is calling · ${s(m.title) ?? "Meeting"}`, body: "The call has started. Tap to join.", href: `/room/${room}` }, `call-${room}-${uid}-${bucket}`);
       if (fresh) n++;
     }

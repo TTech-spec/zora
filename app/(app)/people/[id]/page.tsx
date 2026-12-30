@@ -1,4 +1,5 @@
 "use client";
+import { PageLoader } from "@/components/app/loader";
 import * as React from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
@@ -16,7 +17,7 @@ export default function PersonPage() {
   const z = useZora();
   const [groupSheet, setGroupSheet] = React.useState(false);
   const c = z.contacts.find((x) => x.id === id);
-  if (z.loading) return <div className="min-h-[60vh]" aria-busy />;
+  if (z.loading) return <PageLoader />;
   if (!c) return <p className="mt-20 text-center text-[15px] text-ink-muted">This person isn’t in your People.</p>;
 
   const rooms = new Set(z.meeting_invites.filter((i) => i.contact_id === c.id || (!!c.email && i.email === c.email)).map((i) => i.room));

@@ -5,19 +5,27 @@ import { useParams } from "next/navigation";
 import { motion } from "framer-motion";
 import { ArrowRight, Clock, Video } from "lucide-react";
 import { loadPublicHost, type PublicHost } from "@/lib/data";
+import { FullLoader, LoadFailed } from "@/components/app/loader";
+import { typeColour } from "@/lib/booking-colour";
 import { formatMoney } from "@/lib/utils";
 import { stagger, fadeUp } from "@/lib/motion";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { PublicFooter } from "@/components/public-header";
 
+/** Types switched off, or hidden from the page (they still open from their own link). */
+const listed = (e: PublicHost["events"][number]) => e.active && e.settings?.hidden !== true;
+
 export default function PublicProfilePage() {
   const { username } = useParams<{ username: string }>();
   const [host, setHost] = React.useState<PublicHost | null | undefined>(undefined);
+  const [failed, setFailed] = React.useState(false);
+  const [tick, setTick] = React.useState(0);
   React.useEffect(() => {
-    loadPublicHost(username).then(setHost);
-  }, [username]);
-  if (host === undefined) return <div className="min-h-dvh bg-background" />;
+    loadPublicHost(username).then(setHost, () => setFailed(true));
+  }, [username, tick]);
+  if (failed) return <LoadFailed className="lg:mx-auto" what="this page" onRetry={() => (setFailed(false), setTick((t) => t + 1))} />;
+  if (host === undefined) return <FullLoader />;
   if (!host)
     return (
       <div className="grid min-h-dvh place-items-center bg-background px-6 text-center">
@@ -53,14 +61,14 @@ export default function PublicProfilePage() {
           </motion.div>
 
           <div className="mt-8 space-y-3">
-            {host.events.length === 0 && <p className="text-center text-muted-foreground">Nothing to book yet. Check back soon.</p>}
+            {host.events.filter(listed).length === 0 && <p className="text-center text-muted-foreground">Nothing to book yet. Check back soon.</p>}
             {host.events
-              .filter((e) => e.active)
+              .filter(listed)
               .map((e) => (
                 <motion.div key={e.id} variants={fadeUp} whileHover={{ y: -2 }} whileTap={{ scale: 0.99 }}>
                   <Link href={`/book/${host.username}/${e.slug}`}>
                     <Card className="group flex items-center gap-4 p-4 transition-shadow hover:shadow-md sm:p-5">
-                      <span className={`h-12 w-1.5 shrink-0 rounded-full ${e.color}`} />
+                      <span className="h-12 w-1.5 shrink-0 rounded-full" style={{ background: typeColour(host.events, e.id) }} />
                       <div className="min-w-0 flex-1">
                         <h2 className="font-semibold">{e.title}</h2>
                         <div className="mt-1 flex flex-wrap gap-x-3 text-sm text-muted-foreground">

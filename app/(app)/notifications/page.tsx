@@ -9,7 +9,7 @@ export default function NotificationsPage() {
     <div className="mx-auto max-w-2xl lg:mx-0">
       <PageHeader
         title="Notifications"
-        description={n.unread ? `${n.unread} new` : "Nothing new"}
+        description={n.unread ? `${n.unread} new` : n.loading ? undefined : "Nothing new"}
         actions={n.unread ? <button onClick={n.markAllRead} className="h-10 rounded-full bg-surface px-4 text-sm font-semibold">Mark all read</button> : undefined}
       />
       <PushCard userId={n.userId} />

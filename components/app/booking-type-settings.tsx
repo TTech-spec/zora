@@ -4,6 +4,9 @@ import { Check, ChevronRight, Plus, Trash2 } from "lucide-react";
 import { Sheet } from "@/components/app/meeting-views";
 import { cardCls } from "@/components/app/contact-card";
 import { Switch } from "@/components/ui/switch";
+import { toast } from "sonner";
+import { useEventTypes, type EventTypeRow } from "@/lib/data";
+import { windowDaysOf } from "@/lib/hours";
 
 export type Question = { id: string; text: string; kind: "short" | "long" | "choice"; required: boolean; options?: string[] };
 export type Reminder = { id: string; when: string; email: boolean; phone: boolean; message: string };
@@ -22,12 +25,91 @@ export const DEFAULT_SETTINGS: TypeSettings = {
 };
 
 const KEY = (id: string) => `zora:type-settings:${id}`;
-/** Saved as it changes; there is no Save button. (On this device until the server work.) */
+/** The type being made, kept on this device until it is created. */
 export function useTypeSettings(id: string): [TypeSettings, (p: Partial<TypeSettings>) => void] {
   const [s, setS] = React.useState<TypeSettings>(DEFAULT_SETTINGS);
   React.useEffect(() => { try { const v = localStorage.getItem(KEY(id)); if (v) setS({ ...DEFAULT_SETTINGS, ...JSON.parse(v) }); } catch {} }, [id]);
   const set = React.useCallback((p: Partial<TypeSettings>) => setS((old) => { const n = { ...old, ...p }; try { localStorage.setItem(KEY(id), JSON.stringify(n)); } catch {} return n; }), [id]);
   return [s, set];
+}
+
+/** "45 min" → 45, "1 hour" → 60, "2 days" → 2880. */
+export const mins = (v: string) => (/day/.test(v) ? (parseFloat(v) || 1) * 1440 : /hour/.test(v) ? (parseFloat(v) || 1) * 60 : parseInt(v) || 0);
+const label = (n: number) => (!n ? "None" : n % 1440 === 0 ? `${n / 1440} day${n > 1440 ? "s" : ""}` : n % 60 === 0 ? `${n / 60} hour${n > 60 ? "s" : ""}` : `${n} min`);
+const within = (n: number, lo: number, hi: number) => Math.round(Math.min(hi, Math.max(lo, n)));
+
+/** What the server keeps for these settings: the parts it checks bookings against, and all of them as they read here. */
+export function typeValues(s: TypeSettings) {
+  const seats = within(parseInt(s.seats) || 1, 1, 1000);
+  return {
+    duration: within(mins(s.duration) || 30, 5, 720), location: s.location, kind: seats > 1 ? "group" : "one_on_one", capacity: seats > 1 ? seats : null, paid: s.paid && parseFloat(s.price) > 0, price: Math.max(0, parseFloat(s.price) || 0),
+    requiresApproval: s.approval, bufferBefore: within(mins(s.bufferBefore), 0, 240), bufferAfter: within(mins(s.bufferAfter), 0, 240), minNoticeHours: Math.min(1440, mins(s.notice) / 60), questions: s.questions, settings: s as unknown as Record<string, unknown>,
+  };
+}
+/** The settings of a saved type. Types made on the older screen keep some of them only in their own fields. */
+function settingsOf(t: EventTypeRow): TypeSettings {
+  const own = (t.settings ?? {}) as Partial<TypeSettings>;
+  const questions = ((own.questions?.length ? own.questions : t.questions) ?? []) as (Question & { label?: string; type?: string })[];
+  return {
+    ...DEFAULT_SETTINGS, duration: label(t.duration), location: t.location || "Zora call", seats: String(t.capacity ?? 1), approval: !!t.requiresApproval, paid: t.price > 0, price: t.price ? String(t.price / 100) : "",
+    notice: label((t.minNoticeHours ?? 0) * 60), bufferBefore: label(t.bufferBefore ?? 0), bufferAfter: label(t.bufferAfter ?? 0), ...own,
+    questions: questions.map((q, i) => ({ id: q.id ?? `q${i}`, text: q.text ?? q.label ?? "", kind: q.kind ?? (q.type === "dropdown" ? "choice" : q.type === "long" ? "long" : "short"), required: !!q.required, options: q.options })),
+    reminders: Array.isArray(own.reminders) ? own.reminders : DEFAULT_SETTINGS.reminders,
+  };
+}
+
+type Extra = { hidden?: boolean; colour?: string };
+type Edit = { title?: string; description?: string; settings?: Partial<TypeSettings> & Extra };
+/** One booking type, saved to your account as it changes. There is no Save button. */
+export function useTypeEditor(id: string) {
+  const all = useEventTypes();
+  const { rows, update } = all;
+  const t = rows.find((r) => r.id === id);
+  const s = React.useMemo(() => (t ? settingsOf(t) : DEFAULT_SETTINGS), [t]);
+  const waiting = React.useRef<Record<string, unknown> | null>(null);
+  const timer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const flush = React.useCallback(() => {
+    clearTimeout(timer.current);
+    const values = waiting.current;
+    waiting.current = null;
+    if (values) update(id, {}, values).catch((e: Error) => toast.error("Couldn’t save this booking type", { description: e.message }));
+  }, [id, update]);
+  // Leaving the screen saves at once whatever was still waiting.
+  React.useEffect(() => flush, [flush]);
+  const edit = React.useCallback(
+    (e: Edit) => {
+      if (!t) return;
+      const show: Partial<EventTypeRow> = {};
+      const values: Record<string, unknown> = { ...waiting.current };
+      if (e.title !== undefined) {
+        show.title = e.title;
+        if (e.title.trim()) values.title = e.title.trim();
+      }
+      if (e.description !== undefined) values.description = show.description = e.description;
+      if (e.settings) {
+        const next = { ...t.settings, ...s, ...e.settings } as TypeSettings & Extra;
+        const v = typeValues(next);
+        Object.assign(values, v);
+        Object.assign(show, { settings: v.settings, questions: v.questions, duration: v.duration, location: v.location, kind: v.kind, capacity: v.capacity, price: v.paid ? Math.round(v.price * 100) : 0, requiresApproval: v.requiresApproval, bufferBefore: v.bufferBefore, bufferAfter: v.bufferAfter, minNoticeHours: v.minNoticeHours, windowDays: windowDaysOf(next.window) });
+      }
+      void update(id, show, null);
+      waiting.current = values;
+      clearTimeout(timer.current);
+      timer.current = setTimeout(flush, 500);
+    },
+    [t, s, id, update, flush]
+  );
+  // Changes used to stay on this phone, so guests never saw them: move them to the account once.
+  React.useEffect(() => {
+    if (!t) return;
+    const keys = { settings: KEY(id), colour: `zora:type-colour:${id}`, shown: `zora:type-shown:${id}`, desc: `zora:type-desc:${id}` };
+    const read = (k: string) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : undefined; } catch { return undefined; } };
+    const old = { settings: read(keys.settings), colour: read(keys.colour), shown: read(keys.shown), desc: read(keys.desc) };
+    if (Object.values(old).every((v) => v === undefined)) return;
+    if (!t.edited) edit({ ...(typeof old.desc === "string" ? { description: old.desc } : {}), settings: { ...(old.settings ?? {}), ...(old.colour ? { colour: old.colour } : {}), ...(old.shown === false ? { hidden: true } : {}) } });
+    try { Object.values(keys).forEach((k) => localStorage.removeItem(k)); } catch {}
+  }, [t, id, edit]);
+  return { ...all, t, s, edit, set: (p: Partial<TypeSettings>) => edit({ settings: p }) };
 }
 
 const MENUS: Record<string, string[]> = {
@@ -237,8 +319,8 @@ export function GroupScreen({ group, s, set }: { group: Group; s: TypeSettings; 
   return <RemindersScreen s={s} set={set} />;
 }
 export function summary(group: Group, s: TypeSettings) {
-  if (group === "details") return `${s.duration} · ${s.location} · ${s.paid && s.price ? s.price : "Free"}`;
-  if (group === "availability") return `${s.ownHours ? "Own hours" : "Your usual hours"} · ${s.notice} notice`;
+  if (group === "details") return `${s.duration} · ${s.location} · ${s.paid && s.price ? `₦${s.price}` : "Free"}`;
+  if (group === "availability") return `${s.ownHours ? "Own hours" : "Your usual hours"} · ${/^None/.test(s.notice) ? "no notice needed" : `${s.notice} notice`}`;
   if (group === "questions") return s.questions.length ? `Name, email, phone + ${s.questions.length}` : "Name, email, phone";
   return s.reminders.length ? s.reminders.map((r) => r.when).join(", ") : "None";
 }

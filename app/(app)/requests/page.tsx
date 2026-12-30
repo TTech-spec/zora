@@ -1,4 +1,5 @@
 "use client";
+import { LoadFailed, RowsLoader } from "@/components/app/loader";
 import * as React from "react";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
@@ -19,7 +20,7 @@ type Req = { key: string; href: string; lead: string; under: string; at: number;
 export default function RequestsPage() {
   const back = useBack("/dashboard");
   const z = useZora();
-  const { rows: bookings, loading } = useBookings();
+  const { rows: bookings, loading, failed, retry } = useBookings();
   const { rows: types } = useEventTypes();
   const me = z.me;
   const [now] = React.useState(() => Date.now());
@@ -47,7 +48,9 @@ export default function RequestsPage() {
       <button onClick={back} aria-label="Back" className="glass grid size-11 place-items-center rounded-full lg:hidden"><ZIcon name="back" /></button>
       <h1 className="mt-5 text-[26px] leading-[32px] font-bold tracking-[-0.6px] lg:mt-0">Requests</h1>
       {list.length === 0 && (loading || z.loading) ? (
-        <div className="mt-4 min-h-[68px]" aria-busy />
+        <RowsLoader rows={3} className="mt-4" />
+      ) : list.length === 0 && failed ? (
+        <LoadFailed what="your requests" onRetry={retry} />
       ) : list.length === 0 ? (
         <p className="mt-4 text-[15px] text-[#6f6b80]">Nothing is waiting on you.</p>
       ) : (

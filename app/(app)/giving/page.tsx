@@ -1,4 +1,5 @@
 "use client";
+import { LoadFailed, PageLoader } from "@/components/app/loader";
 import Link from "next/link";
 import { useApp } from "@/components/providers";
 import { verticals } from "@/lib/verticals";
@@ -22,10 +23,12 @@ function Money({ value }: { value: number }) {
 export default function GivingPage() {
   const { vertical } = useApp();
   const t = verticals[vertical];
-  const { rows } = useBookings();
+  const { rows, loading, failed, retry } = useBookings();
   const paid = rows.filter((b) => b.amount > 0 && ["confirmed", "completed"].includes(b.status));
   const owed = rows.filter((b) => b.amount > 0 && b.status === "pending_payment");
   const sum = (list: typeof rows) => list.reduce((a, b) => a + b.amount, 0);
+  if (loading) return <PageLoader />;
+  if (failed) return <LoadFailed what="your bookings" onRetry={retry} />;
   return (
     <div className="mx-auto max-w-2xl lg:mx-0">
       <PageHeader title={t.money} description="From your paid booking links" />

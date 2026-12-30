@@ -1,4 +1,5 @@
 "use client";
+import { PageLoader } from "@/components/app/loader";
 import * as React from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
@@ -22,7 +23,7 @@ export default function GroupPage() {
   const [picked, setPicked] = React.useState<string[]>([]);
   const [q, setQ] = React.useState("");
   const g = z.groups.find((x) => x.id === id);
-  if (z.loading) return <div className="min-h-[60vh]" aria-busy />;
+  if (z.loading) return <PageLoader />;
   if (!g) return <p className="mt-20 text-center text-[15px] text-ink-muted">This group has gone.</p>;
 
   const members = z.group_members.filter((m) => m.group_id === g.id);

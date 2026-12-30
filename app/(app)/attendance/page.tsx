@@ -1,4 +1,5 @@
 "use client";
+import { RowsLoader } from "@/components/app/loader";
 import * as React from "react";
 import { toast } from "sonner";
 import { useMeetings, loadAttendance, saveAttendanceStatus, type AttendanceRow } from "@/lib/meetings";
@@ -100,6 +101,7 @@ export default function AttendancePage() {
           </div>
         ))}
       </div>
+      {meetings.loading && <RowsLoader className="mt-2" />}
       {!meetings.loading && rows.length === 0 && <p className="py-6 text-sm text-ink-muted">{room ? "No one joined this one yet." : "No meetings yet. Once someone joins a call you host, they show up here."}</p>}
 
       {rows.length > 0 && (

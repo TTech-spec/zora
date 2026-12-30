@@ -1,4 +1,5 @@
 "use client";
+import { RowsLoader } from "@/components/app/loader";
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -146,7 +147,9 @@ export default function ItemsPage() {
         )}
       </div>
 
-      {empty ? (
+      {z.loading ? (
+        <RowsLoader className="mt-5" />
+      ) : empty ? (
         <div className="mt-24 grid place-items-center text-center">
           <span className="grid size-14 place-items-center rounded-[18px] bg-accent-soft text-accent-text"><ListChecks className="size-6" /></span>
           <p className="mt-4 text-[15px] text-ink-muted">What you take on in meetings lands here.</p>

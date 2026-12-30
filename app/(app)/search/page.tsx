@@ -1,4 +1,5 @@
 "use client";
+import { RowsLoader } from "@/components/app/loader";
 import * as React from "react";
 import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
@@ -210,7 +211,8 @@ export default function SearchPage() {
                 </GlassCard>
               </section>
             )}
-            {(total === 0 || (kind !== "all" && { meetings, people, items, said }[kind].length === 0)) && <div className="mt-16 grid place-items-center text-center"><SearchIcon className="size-8 text-ink-faint" /><p className="mt-3 text-[15px] text-ink-muted">Nothing matches “{term}”.</p></div>}
+            {z.loading && <RowsLoader className="mt-4" />}
+            {!z.loading && (total === 0 || (kind !== "all" && { meetings, people, items, said }[kind].length === 0)) && <div className="mt-16 grid place-items-center text-center"><SearchIcon className="size-8 text-ink-faint" /><p className="mt-3 text-[15px] text-ink-muted">Nothing matches “{term}”.</p></div>}
           </motion.div>
         )}
       </AnimatePresence>

@@ -136,33 +136,3 @@ export function useGrow<T extends HTMLElement>(deps: React.DependencyList = []) 
   }, deps);
   return ref;
 }
-
-/**
- * Every screen: the white cards on it rise in softly, one after another, when the screen opens.
- * Mounted once in the app shell and re-run on each route.
- */
-export function RouteFx({ routeKey }: { routeKey: string }) {
-  React.useEffect(() => {
-    if (reduced()) return;
-    const main = document.querySelector("main");
-    if (!main) return;
-    // Wait a beat so the page's own content is in place.
-    const id = window.setTimeout(() => {
-      const cards = Array.from(main.querySelectorAll<HTMLElement>(".glass, .rounded-lg.bg-surface, .rounded-xl.bg-surface, [data-rise]")).filter((c) => {
-        if (c.closest("[data-fx], [data-nofx]") || c.dataset.fxDone) return false;
-        const r = c.getBoundingClientRect();
-        return r.top < window.innerHeight && r.bottom > 0 && !c.parentElement?.closest(".glass, .rounded-lg.bg-surface, .rounded-xl.bg-surface") && !c.closest("nav, [role=dialog]");
-      });
-      cards.forEach((c) => (c.dataset.fxDone = "1"));
-      if (cards.length) gsap.from(cards.slice(0, 8), { y: 12, opacity: 0, scale: 0.985, duration: 0.38, ease: "power3.out", stagger: 0.035, clearProps: "transform,opacity,filter" });
-      // Titles slide up out of a soft blur.
-      const h = main.querySelector<HTMLElement>("h1");
-      if (h && !h.dataset.fxDone) {
-        h.dataset.fxDone = "1";
-        gsap.from(h, { y: 10, opacity: 0, duration: 0.35, ease: "power3.out", clearProps: "transform,opacity,filter" });
-      }
-    }, 60);
-    return () => window.clearTimeout(id);
-  }, [routeKey]);
-  return null;
-}

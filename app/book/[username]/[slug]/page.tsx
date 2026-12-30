@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { CalendarPlus, ChevronLeft, ChevronRight, Clock, CreditCard, MapPin, Ticket, Video } from "lucide-react";
 import { toast } from "sonner";
 import { cancelBooking, createBooking, loadBusy, loadPublicHost, slotsForDay, type EventTypeRow, type PublicHost } from "@/lib/data";
+import { LoadFailed, PageLoader } from "@/components/app/loader";
 import { formatMoney } from "@/lib/utils";
 import { PersonAvatar } from "@/components/app/zora";
 
@@ -18,15 +19,19 @@ export default function BookingFlowPage() {
   const { slug, username } = useParams<{ slug: string; username: string }>();
   const [host, setHost] = React.useState<PublicHost | null | undefined>(undefined);
   const [busy, setBusy] = React.useState<{ start: number; end: number }[]>([]);
+  const [failedLoad, setFailedLoad] = React.useState(false);
+  const [tick, setTick] = React.useState(0);
   React.useEffect(() => {
     loadPublicHost(username).then(async (h) => {
+      // Taken times first, so none shows as free for a moment.
+      if (h?.live) setBusy(await loadBusy(h.id, new Date(), new Date(Date.now() + 120 * 864e5), h.events.find((e) => e.slug === slug)?.id));
       setHost(h);
-      if (h?.live) setBusy(await loadBusy(h.id, new Date(), new Date(Date.now() + 120 * 864e5)));
-    });
-  }, [username]);
+    }).catch(() => setFailedLoad(true));
+  }, [username, slug, tick]);
   const event = host?.events.find((e) => e.slug === slug) ?? (host && !host.live ? host.events[0] : undefined);
 
-  if (host === undefined) return <Shell><p className="text-[15px] text-[#6f6b80]">Loading…</p></Shell>;
+  if (failedLoad) return <Shell><LoadFailed className="lg:mx-auto" what="this page" onRetry={() => (setFailedLoad(false), setTick((t) => t + 1))} /></Shell>;
+  if (host === undefined) return <Shell><PageLoader className="lg:mx-auto" /></Shell>;
   if (!host) return <Shell><h1 className="text-[26px] font-bold">This page doesn’t exist</h1></Shell>;
   if (!event || !event.active) return <NotAccepting host={host} />;
   return <Flow host={host} event={event} busy={busy} setBusy={setBusy} />;
@@ -58,7 +63,7 @@ function NotAccepting({ host }: { host: PublicHost }) {
 function Flow({ host, event, busy, setBusy }: { host: PublicHost; event: EventTypeRow; busy: { start: number; end: number }[]; setBusy: React.Dispatch<React.SetStateAction<{ start: number; end: number }[]>> }) {
   const s = (event.settings ?? {}) as { approval?: boolean; allowGuests?: boolean; refund?: string; questions?: Q[] };
   const paid = event.price > 0;
-  const approval = !!s.approval;
+  const approval = !!s.approval || !!event.requiresApproval;
   const parts = paid ? 4 : 3;
   const questions: Q[] = (s.questions?.length ? s.questions : (event.questions as Q[] | undefined)) ?? [];
 
@@ -75,7 +80,7 @@ function Flow({ host, event, busy, setBusy }: { host: PublicHost; event: EventTy
   const [bookingId, setBookingId] = React.useState<string | null>(null);
 
   const today = React.useMemo(() => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; }, []);
-  const slots = React.useCallback((d: Date) => slotsForDay(d, host.weekly, event.duration, busy, host.timezone, host.daysOff, event), [host, event, busy]);
+  const slots = React.useCallback((d: Date) => slotsForDay(d, host.weekly, event.duration, busy, host.timezone, host.daysOff, { ...event, special: host.special }), [host, event, busy]);
   // Step 41: open on the first month that has a time.
   const firstFree = React.useMemo(() => { for (let i = 0; i < 120; i++) { const d = new Date(today); d.setDate(d.getDate() + i); if (slots(d).length) return d; } return null; }, [slots, today]);
   const [month, setMonth] = React.useState<Date | null>(null);
@@ -94,13 +99,13 @@ function Flow({ host, event, busy, setBusy }: { host: PublicHost; event: EventTy
     setSaving(true); setFailed(false);
     try {
       if (!host.live) { setBookingId("preview"); setStep("done"); return; }
-      const res = await createBooking({ eventTypeId: event.id, start: new Date(time), name: v.name, email: v.email, phone: v.phone || undefined, answers: { ...answers, ...(v.guests ? { guests: v.guests } : {}) }, method: paid ? "checkout" : undefined, live: host.live });
+      const res = await createBooking({ eventTypeId: event.id, start: new Date(time), name: v.name, email: v.email, phone: v.phone || undefined, answers: { ...answers, ...(v.guests ? { guests: v.guests } : {}) }, method: undefined, live: host.live });
       setBookingId(res.id);
       fetch(`/api/bookings/${res.id}/notify`, { method: "POST" }).catch(() => {});
       setStep("done");
     } catch (e) {
       const msg = (e as Error).message;
-      if (/taken|unavailable|overlap|booked/i.test(msg)) {
+      if (/taken|unavailable|overlap|booked|not available that day/i.test(msg)) {
         // Step 49: the time was just taken. Details are kept.
         setBusy((b) => [...b, { start: Date.parse(time), end: Date.parse(time) + event.duration * 60000 }]);
         setTime(null); setTaken(true);
@@ -227,14 +232,15 @@ function Flow({ host, event, busy, setBusy }: { host: PublicHost; event: EventTy
       {step === "pay" && time && (
         <>
           <h1 className="text-[26px] leading-[32px] font-bold tracking-[-0.6px]">Payment</h1>
-          {/* Step 48: nothing was taken; the time is held for ten minutes. */}
-          {failed && <p className="mt-2 rounded-[14px] bg-[#fdecec] px-3 py-2 text-[13px] text-[#b42318]">The payment didn’t go through and nothing was taken. Your time is held for ten minutes.</p>}
+          {/* Zora doesn’t take payment yet, so nothing here may say it did. */}
+          {failed && <p className="mt-2 rounded-[14px] bg-[#fdecec] px-3 py-2 text-[13px] text-[#b42318]">That didn’t go through, so nothing is booked yet. Try again.</p>}
           <div className={`${card} mt-4 overflow-hidden`}>
             <div className="flex min-h-[56px] items-center border-b border-[#eceaf2] px-4"><span className="flex-1 text-[15px]">{event.title}</span><b className="text-[15px]">{formatMoney(event.price)}</b></div>
-            {approval && <p className="border-b border-[#eceaf2] px-4 py-3 text-[13px] text-[#6f6b80]">The money is held until {host.name.split(" ")[0]} accepts. If they don’t, it’s returned.</p>}
-            {refundUntil && refundUntil > new Date() && <p className="px-4 py-3 text-[13px] text-[#6f6b80]">Cancel by {fmtD(refundUntil)}, {fmtT(refundUntil)} for a full refund.</p>}
+            <p className="border-b border-[#eceaf2] px-4 py-3 text-[13px] text-[#6f6b80]">Nothing is charged here. {host.name.split(" ")[0]} will tell you how to pay.</p>
+            {approval && <p className="border-b border-[#eceaf2] px-4 py-3 text-[13px] text-[#6f6b80]">You only pay if {host.name.split(" ")[0]} accepts.</p>}
+            {refundUntil && refundUntil > new Date() && <p className="px-4 py-3 text-[13px] text-[#6f6b80]">If you’ve paid, cancel by {fmtD(refundUntil)}, {fmtT(refundUntil)} for a full refund from {host.name.split(" ")[0]}.</p>}
           </div>
-          <button disabled={saving} onClick={book} className="mt-5 h-[52px] w-full rounded-full bg-[#5b5cf0] text-[15px] font-semibold text-white disabled:opacity-60">{saving ? "Opening checkout…" : `Pay ${formatMoney(event.price)}`}</button>
+          <button disabled={saving} onClick={book} className="mt-5 h-[52px] w-full rounded-full bg-[#5b5cf0] text-[15px] font-semibold text-white disabled:opacity-60">{saving ? "Booking…" : approval ? "Send request" : "Book, and pay later"}</button>
         </>
       )}
 
@@ -244,11 +250,11 @@ function Flow({ host, event, busy, setBusy }: { host: PublicHost; event: EventTy
           <p className="mt-1 text-[15px] text-[#6f6b80]">{event.title} with {host.name} · {fmtD(time, true)}, {fmtT(time)}</p>
           {approval ? (
             <div className={`${card} mt-4 p-4 text-[15px]`}>
-              {host.name.split(" ")[0]} will answer by {answerBy && `${fmtD(answerBy)}, ${fmtT(answerBy)}`}.{paid ? " If there’s no answer, your money is returned." : ""}
+              {host.name.split(" ")[0]} will answer by {answerBy && `${fmtD(answerBy)}, ${fmtT(answerBy)}`}.{paid ? " You pay only after they accept." : ""}
             </div>
           ) : (
             <div className={`${card} mt-4 overflow-hidden`}>
-              {paid && <p className="border-b border-[#eceaf2] px-4 py-3 text-[13px] text-[#6f6b80]">Paid {formatMoney(event.price)}.{refundUntil && refundUntil > new Date() ? ` Cancel by ${fmtD(refundUntil)}, ${fmtT(refundUntil)} for a full refund.` : ""}</p>}
+              {paid && <p className="border-b border-[#eceaf2] px-4 py-3 text-[13px] text-[#6f6b80]">To pay: {formatMoney(event.price)}. {host.name.split(" ")[0]} will tell you how.{refundUntil && refundUntil > new Date() ? ` Cancel by ${fmtD(refundUntil)}, ${fmtT(refundUntil)} if you can’t come.` : ""}</p>}
               {bookingId && <a href={`/room/${bookingId}`} className="flex min-h-[56px] items-center gap-3 border-b border-[#eceaf2] px-4 text-[15px]"><Video className="size-5 text-[#4546d6]" /> Meeting link</a>}
               <a href={calendarUrl(event, host, time, bookingId)} target="_blank" rel="noreferrer" className="flex min-h-[56px] items-center gap-3 border-b border-[#eceaf2] px-4 text-[15px]"><CalendarPlus className="size-5 text-[#4546d6]" /> Add to calendar</a>
               <button onClick={() => cancel(true)} className="flex min-h-[56px] w-full items-center gap-3 border-b border-[#eceaf2] px-4 text-[15px]">Reschedule</button>

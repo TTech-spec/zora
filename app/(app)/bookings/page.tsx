@@ -1,4 +1,5 @@
 "use client";
+import { LoadFailed, RowsLoader } from "@/components/app/loader";
 import * as React from "react";
 import Link from "next/link";
 import { type BookingStatus } from "@/lib/mock-data";
@@ -35,7 +36,7 @@ export default function BookingsPage() {
     if (sp.get("q")) setQ(sp.get("q")!);
     if (sp.get("tab")) setTab(sp.get("tab")!);
   }, []);
-  const { rows, loading } = useBookings();
+  const { rows, loading, failed, retry } = useBookings();
   const count = (k: string) => rows.filter((b) => groups[k].includes(b.status)).length;
   const filtered = rows
     .filter((b) => groups[tab].includes(b.status) && (b.name + " " + b.email).toLowerCase().includes(q.toLowerCase()))
@@ -94,7 +95,9 @@ export default function BookingsPage() {
           );
         })}
       </div>
-      {!loading && filtered.length === 0 && <p className="py-6 text-sm text-ink-muted">{q ? "No one by that name here." : "Nothing here yet. Share your booking link and new bookings show up here."}</p>}
+      {loading && rows.length === 0 && <RowsLoader />}
+      {failed && <LoadFailed what="your bookings" onRetry={retry} />}
+      {!loading && !failed && filtered.length === 0 && <p className="py-6 text-sm text-ink-muted">{q ? "No one by that name here." : "Nothing here yet. Share your booking link and new bookings show up here."}</p>}
 
       {rows.length > 0 && (
         <button onClick={exportCsv} className="mt-5 h-12 w-full rounded-full border border-line-strong text-[15px] text-ink-muted lg:w-auto lg:px-6">

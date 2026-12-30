@@ -1,3 +1,4 @@
+import { isOver, nextStart } from "@/lib/occurrence";
 import { NextResponse } from "next/server";
 import { getAdmin } from "@/lib/server/admin";
 import { appUrl, formatWhen, sendEmail, sendSms } from "@/lib/server/notify";
@@ -102,6 +103,7 @@ export async function GET(request: Request) {
   return NextResponse.json({ sent, meetingAlerts: alerts.error ? 0 : alerts.data, whatsappReady: Object.fromEntries(waReady) });
 }
 
+type Repeats = "never" | "daily" | "weekly" | "biweekly" | "monthly";
 /**
  * Firebase: meetings starting in the next 15 minutes ring a "starts soon" alert for the host and
  * everyone invited (email for people without Zora), once per meeting time; items due tomorrow nudge
@@ -113,17 +115,24 @@ async function firebaseReminders() {
   const now = Date.now();
   let meetingAlerts = 0;
   let emails = 0;
-  const soon = await db
-    .collection("meetings")
-    .where("scheduled_for", ">=", new Date(now - 60e3).toISOString())
-    .where("scheduled_for", "<=", new Date(now + 15 * 60e3).toISOString())
-    .limit(300)
-    .get();
-  for (const d of soon.docs) {
-    const m = d.data() as { title?: string; host_id?: string; scheduled_for: string; ended_at?: string | null; cancelled_at?: string | null; alerted_for?: string | null; booking_id?: string | null };
-    if (m.ended_at || m.cancelled_at || m.alerted_for === m.scheduled_for) continue;
+  type M = { title?: string; host_id?: string; scheduled_for: string; duration_min?: number; repeats?: Repeats; overrides?: Record<string, string> | null; ended_at?: string | null; cancelled_at?: string | null; alerted_for?: string | null; booking_id?: string | null };
+  const [once, repeating] = await Promise.all([
+    db.collection("meetings").where("scheduled_for", ">=", new Date(now - 60e3).toISOString()).where("scheduled_for", "<=", new Date(now + 15 * 60e3).toISOString()).limit(300).get(),
+    // Repeating meetings are saved with their first date, so work out when each one is next.
+    db.collection("meetings").where("repeats", "in", ["daily", "weekly", "biweekly", "monthly"]).limit(1000).get(),
+  ]);
+  const soon = [...new Map([...once.docs, ...repeating.docs].map((d) => [d.id, d])).values()].flatMap((d) => {
+    const m = d.data() as M;
+    const w = { scheduled_for: m.scheduled_for, duration_min: m.duration_min ?? 30, repeats: m.repeats ?? ("never" as const), overrides: m.overrides, ended_at: m.ended_at };
+    const at = isOver(w) ? null : nextStart(w, now - 60e3);
+    // nextStart stays on a meeting until it ends: one already under way has had its alert.
+    return at === null || at < now - 60e3 || at > now + 15 * 60e3 ? [] : [{ d, m: { ...m, scheduled_for: new Date(at).toISOString() } }];
+  });
+  let failed = 0;
+  const remind = async ({ d, m }: (typeof soon)[number]) => {
+    if (m.cancelled_at || m.alerted_for === m.scheduled_for) return;
     // A cancelled booking has no call to remind anyone about.
-    if (m.booking_id && (await db.collection("bookings").doc(m.booking_id).get()).data()?.status === "cancelled") continue;
+    if (m.booking_id && (await db.collection("bookings").doc(m.booking_id).get()).data()?.status === "cancelled") return;
     await d.ref.update({ alerted_for: m.scheduled_for }); // first, so a slow run never sends twice
     const mins = Math.max(0, Math.round((Date.parse(m.scheduled_for) - now) / 60e3));
     const label = mins <= 1 ? "is starting now" : `starts in ${mins} minutes`;
@@ -132,6 +141,7 @@ async function firebaseReminders() {
     const people = new Set<string>();
     if (m.host_id) people.add(m.host_id);
     const invites = await db.collection("meeting_invites").where("room", "==", d.id).get();
+    const tz = m.host_id ? ((await db.collection("profiles").doc(m.host_id).get()).data()?.timezone as string | undefined) || undefined : undefined;
     for (const i of invites.docs) {
       const inv = i.data() as { email?: string | null; name?: string | null; status?: string };
       if (inv.status === "declined" || !inv.email) continue;
@@ -139,12 +149,14 @@ async function firebaseReminders() {
       if (uid) people.add(uid);
       else {
         const join = `${appUrl()}/room/${d.id}`;
-        await sendEmail(inv.email, `${title} ${label}`, `Hi ${(inv.name ?? "there").split(" ")[0]},\n\n${title} ${label} (${formatWhen(m.scheduled_for, "Africa/Lagos")}).\n\nJoin: ${join}`, { button: { text: "Join the call", url: join } }).catch(() => null);
+        await sendEmail(inv.email, `${title} ${label}`, `Hi ${(inv.name ?? "there").split(" ")[0]},\n\n${title} ${label} (${formatWhen(m.scheduled_for, tz)}).\n\nJoin: ${join}`, { button: { text: "Join the call", url: join } }).catch(() => null);
         emails++;
       }
     }
     for (const uid of people) if (await fbWants(uid, "starting")) meetingAlerts += +(await fbNotify(uid, note, `soon-${d.id}-${uid}-${m.scheduled_for}`.replace(/[/:.]/g, "")));
-  }
+  };
+  // One meeting that can't be sent never stops the rest.
+  for (const x of soon) await remind(x).catch((e) => (failed++, console.error("[Zora] reminder failed", x.d.id, e)));
 
   // Items due tomorrow → the person doing them, once.
   const today = new Date(now).toISOString().slice(0, 10);
@@ -158,5 +170,5 @@ async function firebaseReminders() {
     const who = (await fbUidByEmail(it.assignee_email)) ?? (it.assignee_name ? null : it.owner_id ?? null);
     if (who && (await fbWants(who, "meetings"))) itemNudges += +(await fbNotify(who, { kind: "item", title: "Due tomorrow", body: it.title ?? null, href: `/items?item=${d.id}` }, `due-${d.id}-${today}`));
   }
-  return NextResponse.json({ meetingAlerts, emails, itemNudges });
+  return NextResponse.json({ meetingAlerts, emails, itemNudges, ...(failed ? { failed } : {}) });
 }

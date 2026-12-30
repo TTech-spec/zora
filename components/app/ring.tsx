@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import { toast } from "sonner";
 import { Phone } from "lucide-react";
-import { type Item, first, isIn, nextStart, toggleItem, useZora } from "@/lib/zora";
+import { type Item, first, isIn, isOver, nextStart, toggleItem, useZora } from "@/lib/zora";
 
 export type RingMode = "ring" | "vibrate" | "notify";
 const KEY = "hf-ring-mode";
@@ -154,7 +154,7 @@ export function RingWatcher() {
       if (ringing || window.location.pathname.startsWith("/room/")) return;
       const now = Date.now();
       for (const m of z.meetings) {
-        if (m.cancelled_at || m.ended_at) continue;
+        if (m.cancelled_at || isOver(m)) continue;
         const start = nextStart(m, now - 5 * 60000);
         if (start === null || now < start || now > start + 5 * 60000) continue;
         const invites = z.meeting_invites.filter((i) => i.room === m.room);

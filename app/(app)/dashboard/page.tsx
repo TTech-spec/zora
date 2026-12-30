@@ -1,4 +1,5 @@
 "use client";
+import { PageLoader } from "@/components/app/loader";
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -48,7 +49,7 @@ export default function MeetingsHome() {
   const [filter, setFilter] = React.useState<"all" | "items" | "recurring">("all");
   // Dates and countdowns depend on the viewer's clock: render them in the browser only.
   const [now, setNow] = React.useState<number | null>(null);
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     setNow(Date.now());
     const id = setInterval(() => setNow(Date.now()), 30000);
     return () => clearInterval(id);
@@ -67,7 +68,7 @@ export default function MeetingsHome() {
   React.useEffect(() => {
     if (!z.loading) void settleRequests();
   }, [z.loading, z.meet_requests]);
-  if (now === null) return <div className="min-h-[60vh]" aria-busy="true" />;
+  if (now === null || z.loading) return <PageLoader />;
 
   const me = z.me;
   const today = startOfDay(now);

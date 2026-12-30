@@ -1,4 +1,5 @@
 "use client";
+import { PageLoader } from "@/components/app/loader";
 import * as React from "react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
@@ -120,7 +121,7 @@ function MeetingPageInner() {
   const fillRef = useGrow<HTMLDivElement>([mode]);
   const [ring, setRing] = useRingMode();
 
-  if (z.loading) return <div className="min-h-[60vh]" aria-busy />;
+  if (z.loading) return <PageLoader />;
   if (!m)
     return (
       <FlowScreen backTo="/dashboard">

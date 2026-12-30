@@ -1,4 +1,5 @@
 "use client";
+import { PageLoader } from "@/components/app/loader";
 import * as React from "react";
 import { useParams } from "next/navigation";
 import { toast } from "sonner";
@@ -56,7 +57,7 @@ export default function RequestPage() {
     if (r && !mine && r.status === "pending") setPick((p) => p ?? r.options[0] ?? null);
   }, [r, mine]);
 
-  if (z.loading) return <div className="min-h-[60vh]" aria-busy />;
+  if (z.loading) return <PageLoader />;
   const back = () => finish("/dashboard");
   if (!r)
     return (

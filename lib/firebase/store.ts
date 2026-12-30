@@ -1,5 +1,5 @@
 "use client";
-import { collection, deleteDoc, doc, getDoc, getDocs, query, setDoc, updateDoc, where, writeBatch, type DocumentData } from "firebase/firestore";
+import { collection, deleteDoc, doc, getDoc, getDocsFromServer, query, setDoc, updateDoc, where, writeBatch, type DocumentData } from "firebase/firestore";
 import { fbApi } from "./api";
 import { currentFbUser, fbDb } from "./client";
 
@@ -13,7 +13,8 @@ const ownerField = (t: string) => OWNER[t] ?? "owner_id";
 const clean = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
 
 async function rows(q: ReturnType<typeof query>) {
-  const s = await getDocs(q);
+  // From the server, never the empty memory of a phone that is offline: that would look like having nothing.
+  const s = await getDocsFromServer(q);
   return s.docs.map((d) => d.data() as DocumentData);
 }
 const uniq = (list: DocumentData[], key: string) => [...new Map(list.map((r) => [r[key], r])).values()];

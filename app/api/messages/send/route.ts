@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { currentUser } from "@/lib/server/auth";
-import { sendEmail, sendSms } from "@/lib/server/notify";
+import { appUrl, formatWhen, sendEmail, sendSms } from "@/lib/server/notify";
 import { rateLimit } from "@/lib/server/security";
 import { isFirebaseConfigured } from "@/lib/firebase/config";
 import { adminDb } from "@/lib/firebase/admin";
@@ -23,11 +23,11 @@ export async function POST(request: Request) {
   if (fb?.role === "helper") return NextResponse.json({ error: { code: "forbidden", message: "Helpers can see bookings but not message people." } }, { status: 403 });
   const rl = rateLimit(`broadcast:${user.id}`, 5, 60 * 60_000);
   if (!rl.ok) return NextResponse.json({ error: { code: "rate_limited", message: `You’ve sent a lot of messages. Try again in ${Math.ceil(rl.retryAfter / 60)} min.` } }, { status: 429 });
-  const parsed = body.safeParse(await request.json());
+  const parsed = body.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: { code: "invalid", message: "Check the message", details: parsed.error.issues } }, { status: 400 });
   const v = parsed.data;
 
-  type Row = { invitee_name: string; invitee_email: string; invitee_phone: string | null; start_at: string };
+  type Row = { id?: string; invitee_name: string; invitee_email: string; invitee_phone: string | null; start_at: string };
   let fbRows: Row[] | null = null;
   if (fb) {
     const at = new Date().toISOString();
@@ -38,7 +38,7 @@ export async function POST(request: Request) {
   let sbRows: Row[] | null = null;
   let sbError: { message: string } | null = null;
   if (supabase) {
-    let q = supabase.from("bookings").select("invitee_name, invitee_email, invitee_phone, start_at").eq("host_id", user.id).in("status", ["confirmed", "completed", "pending_approval"]);
+    let q = supabase.from("bookings").select("id, invitee_name, invitee_email, invitee_phone, start_at").eq("host_id", user.id).in("status", ["confirmed", "completed", "pending_approval"]);
     const nowIso = new Date().toISOString();
     if (v.audience === "upcoming") q = q.gte("start_at", nowIso);
     if (v.audience === "past") q = q.lt("start_at", nowIso);
@@ -51,17 +51,28 @@ export async function POST(request: Request) {
   if (error) return NextResponse.json({ error: { code: "db", message: error.message } }, { status: 500 });
 
   // One message per person, even if they booked several times.
-  const people = new Map<string, { name: string; email: string; phone: string | null }>();
-  for (const r of rows ?? []) people.set(r.invitee_email.toLowerCase(), { name: r.invitee_name, email: r.invitee_email, phone: r.invitee_phone });
+  // Their time and link are for the booking coming up next, or the last one if none is.
+  const people = new Map<string, Row>();
+  const nowAt = Date.now();
+  const better = (a: Row, b: Row) => {
+    const [x, y] = [Date.parse(a.start_at), Date.parse(b.start_at)];
+    return x >= nowAt && y >= nowAt ? x < y : x > y;
+  };
+  for (const r of rows ?? []) {
+    const had = people.get(r.invitee_email.toLowerCase());
+    if (!had || better(r, had)) people.set(r.invitee_email.toLowerCase(), r);
+  }
+  const tz = fb ? ((await adminDb().collection("availability").doc(user.id).get()).data()?.timezone as string | undefined) : undefined;
 
   let delivered = 0;
   const skipped = new Set<string>();
   for (const p of people.values()) {
-    const text = v.body.replaceAll("{{invitee_name}}", p.name.split(" ")[0]);
+    const fill = (t: string) => t.replaceAll("{{invitee_name}}", p.invitee_name.split(" ")[0]).replaceAll("{{start_time}}", formatWhen(p.start_at, tz)).replaceAll("{{join_link}}", p.id ? `${appUrl()}/room/${p.id}` : appUrl());
+    const text = fill(v.body);
     const results = await Promise.all([
-      v.channels.includes("email") ? sendEmail(p.email, v.subject || text.split("\n")[0].slice(0, 80), text) : null,
-      v.channels.includes("sms") && p.phone ? sendSms(p.phone, text, "sms") : null,
-      v.channels.includes("whatsapp") && p.phone ? sendSms(p.phone, text, "whatsapp") : null,
+      v.channels.includes("email") ? sendEmail(p.invitee_email, v.subject ? fill(v.subject) : text.split("\n")[0].slice(0, 80), text) : null,
+      v.channels.includes("sms") && p.invitee_phone ? sendSms(p.invitee_phone, text, "sms") : null,
+      v.channels.includes("whatsapp") && p.invitee_phone ? sendSms(p.invitee_phone, text, "whatsapp") : null,
     ]);
     results.forEach((r) => r?.skipped && skipped.add(r.channel));
     if (results.some((r) => r?.ok)) delivered++;
