@@ -8,6 +8,10 @@ import { z } from "zod";
 import { motion } from "framer-motion";
 import { MailCheck } from "lucide-react";
 import { toast } from "sonner";
+import { sendPasswordResetEmail } from "firebase/auth";
+import { fbAuth } from "@/lib/firebase/client";
+import { isFirebaseConfigured } from "@/lib/firebase/config";
+import { authProblem } from "@/lib/firebase/auth-problem";
 import { getSupabase } from "@/lib/supabase/client";
 import { AuthScene, FieldBox, PrimaryButton } from "@/components/auth/auth-scene";
 
@@ -18,6 +22,16 @@ export default function ForgotPasswordPage() {
   const { register, handleSubmit, formState, getValues } = useForm<z.infer<typeof schema>>({ resolver: zodResolver(schema), mode: "onTouched" });
 
   async function send(email: string) {
+    if (isFirebaseConfigured) {
+      try {
+        // Firebase sends this email itself, so it works without an email sender. The link's page leads back here to log in.
+        await sendPasswordResetEmail(fbAuth()!, email, { url: `${siteUrl()}/start` });
+      } catch (e) {
+        // Never say whether the address has an account.
+        if ((e as { code?: string }).code !== "auth/user-not-found") return void toast.error("Couldn’t send the link", { description: authProblem(e) });
+      }
+      return setSentTo(email);
+    }
     const supabase = getSupabase();
     if (!supabase) return void toast.error("Not connected to the database");
     const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${siteUrl()}/auth/callback?next=/reset-password` });
@@ -26,7 +40,7 @@ export default function ForgotPasswordPage() {
   }
 
   return (
-    <AuthScene scene="gold" pill={{ href: "/login", label: "Log in", prompt: "Remembered it?" }} photoLabel="PHOTO: coach on a call, golden hour" panelTitle="Locked out? No wahala." panelText="We’ll email you a link to set a new password.">
+    <AuthScene scene="gold" pill={{ href: "/start", label: "Log in", prompt: "Remembered it?" }} photoLabel="PHOTO: coach on a call, golden hour" panelTitle="Locked out? No wahala." panelText="We’ll email you a link to set a new password.">
       {sentTo ? (
         <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="flex flex-col items-center gap-3 text-center">
           <span className="grid size-16 place-items-center rounded-full bg-[#e6e6fe]">
@@ -47,8 +61,8 @@ export default function ForgotPasswordPage() {
       ) : (
         <>
           <div className="mb-5 text-center lg:mb-7">
-            <h1 className="text-[30px] font-bold tracking-[-0.02em] lg:text-[36px]">Forgot your password?</h1>
-            <p className="mt-1 text-sm text-[#67637b]">Enter your email and we’ll send you a reset link.</p>
+            <h1 className="text-[30px] font-bold tracking-[-0.02em] lg:text-[36px]">Reset your password</h1>
+            <p className="mt-1 text-sm text-[#67637b]">Enter your email and we’ll send you a link to set a new one. If you’ve only used Google so far, this gives you a password too.</p>
           </div>
           <form noValidate className="grid gap-3 lg:gap-4" onSubmit={handleSubmit((v) => send(v.email))}>
             <FieldBox label="Email" type="email" autoComplete="email" inputMode="email" placeholder="you@example.com" error={formState.errors.email?.message} {...register("email")} />

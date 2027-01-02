@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { adminDb, isFirebaseAdminConfigured } from "@/lib/firebase/admin";
 import { fbHost } from "@/lib/server/fb-host";
+import { callStillOn } from "@/lib/server/booking-room";
 import { clientIp, rateLimit } from "@/lib/server/security";
 import { dayIsFull, DEFAULT_TZ, defaultWeekly, hoursOn, limitOf, localParts, windowDaysOf, type WeeklyHours } from "@/lib/hours";
 
@@ -11,9 +12,15 @@ const fail = (message: string, status = 400) => NextResponse.json({ error: messa
 type Doc = Record<string, unknown>;
 
 /** A booking's call follows the booking: cancelled together, and back on if the host un-cancels it. */
-async function syncMeeting(bookingId: string, cancelled: boolean) {
-  const ref = adminDb().collection("meetings").doc(bookingId);
-  if ((await ref.get()).exists) await ref.update({ cancelled_at: cancelled ? new Date().toISOString() : null });
+async function syncMeeting(bookingId: string, room: string | undefined) {
+  const ref = adminDb().collection("meetings").doc(room ?? bookingId);
+  // Counted and saved together: someone booking a seat at the same moment must not find the call cancelled.
+  await adminDb().runTransaction(async (tx) => {
+    const m = await tx.get(ref);
+    // A group shares one call: it goes on while anyone is still coming.
+    const on = await callStillOn(adminDb(), bookingId, room, tx);
+    if (m.exists) tx.update(ref, { cancelled_at: on ? null : new Date().toISOString() });
+  });
 }
 const byCreated = (a: Doc, b: Doc) => String(a.created_at ?? "").localeCompare(String(b.created_at ?? ""));
 
@@ -122,6 +129,7 @@ export async function POST(request: Request) {
     const ahead = windowDaysOf(settings.window);
     if (ahead && +start > Date.now() + (ahead + 1) * 864e5) return fail("That’s too far ahead. Pick an earlier day.");
     const ref = db.collection("bookings").doc();
+    let room = ref.id;
     const status = et.requires_approval ? "pending_approval" : Number(et.price_minor) > 0 ? "pending_payment" : "confirmed";
     try {
       // Checked and saved together, so two people can't take the same time.
@@ -132,12 +140,15 @@ export async function POST(request: Request) {
         const from = +start - (Number(et.buffer_before) || 0) * 60000;
         const to = +end + (Number(et.buffer_after) || 0) * 60000;
         const clash = taken.docs.map((x) => x.data()).filter((x) => x.status !== "cancelled" && Date.parse(x.start_at) < to && Date.parse(x.end_at) > from);
-        const sameSlot = clash.filter((x) => x.event_type_id === b.eventTypeId && Date.parse(x.start_at) === +start).length;
+        const same = clash.filter((x) => x.event_type_id === b.eventTypeId && Date.parse(x.start_at) === +start).sort(byCreated);
+        const sameSlot = same.length;
         if (clash.length > sameSlot || sameSlot >= seats) throw new Error("taken");
         const booked = taken.docs.map((x) => x.data() as { status: string; start_at: string; event_type_id: string });
         if (dayIsFull(s.ymd, tz, booked, b.eventTypeId, limitOf(av?.daily_limit), limitOf(settings.dailyLimit))) throw new Error("full");
+        // Everyone at the same group time shares the first person's call room.
+        room = same.length ? String(same[0].room ?? same[0].id) : ref.id;
         tx.set(ref, {
-          id: ref.id, event_type_id: b.eventTypeId, event_title: et.title ?? "Booking", host_id: host, invitee_name: b.name, invitee_email: b.email.toLowerCase(), invitee_phone: b.phone ?? null, answers: b.answers ?? {},
+          id: ref.id, room, seats, event_type_id: b.eventTypeId, event_title: et.title ?? "Booking", host_id: host, invitee_name: b.name, invitee_email: b.email.toLowerCase(), invitee_phone: b.phone ?? null, answers: b.answers ?? {},
           start_at: start.toISOString(), end_at: end.toISOString(), status, amount_minor: Number(et.price_minor) || 0, currency: et.currency ?? "NGN", payment_method: b.method ?? null, whatsapp_sent_at: null, confirmation_sent_at: null, created_at: now,
         });
       });
@@ -146,14 +157,14 @@ export async function POST(request: Request) {
       if ((e as Error).message === "full") return fail("That day is fully booked. Please pick another.", 409);
       throw e;
     }
-    return NextResponse.json({ id: ref.id });
+    return NextResponse.json({ id: ref.id, room });
   }
   if (b.action === "cancel") {
     const ref = db.collection("bookings").doc(b.id);
     const x = (await ref.get()).data();
     if (!x || x.invitee_email !== b.email.toLowerCase() || x.status === "cancelled" || Date.parse(x.start_at) <= Date.now()) return fail("Booking not found, already cancelled, or already started", 404);
     await ref.update({ status: "cancelled" });
-    await syncMeeting(b.id, true);
+    await syncMeeting(b.id, x.room);
     return NextResponse.json({ ok: true });
   }
 
@@ -214,7 +225,7 @@ export async function POST(request: Request) {
   }
   else if (b.action === "setStatus") {
     await ref.update({ status: b.status });
-    if (b.status === "cancelled" || cur.status === "cancelled") await syncMeeting(b.id, b.status === "cancelled");
+    if (b.status === "cancelled" || cur.status === "cancelled") await syncMeeting(b.id, cur.room);
   }
   else await ref.update({ whatsapp_sent_at: now });
   return NextResponse.json({ ok: true });

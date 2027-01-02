@@ -14,13 +14,13 @@ export function waNumber(phone: string) {
   return d;
 }
 
-export function reminderText(b: Pick<BookingRow, "id" | "name" | "event" | "start">, hostName: string) {
+export function reminderText(b: Pick<BookingRow, "id" | "room" | "name" | "event" | "start">, hostName: string) {
   const d = new Date(b.start);
   const today = d.toDateString() === new Date().toDateString();
   const tomorrow = d.toDateString() === new Date(Date.now() + 864e5).toDateString();
   const day = today ? "today" : tomorrow ? "tomorrow" : d.toLocaleDateString("en-NG", { weekday: "long", day: "numeric", month: "short" });
   const time = d.toLocaleTimeString("en-NG", { hour: "numeric", minute: "2-digit" });
-  return `Hi ${b.name.split(" ")[0]} 👋 a quick reminder: our ${b.event} is ${day} at ${time}.\n\nJoin here: ${location.origin}/room/${b.id}\n\nNeed to move it? Just reply here.${hostName ? `\n– ${hostName}` : ""}`;
+  return `Hi ${b.name.split(" ")[0]} 👋 a quick reminder: our ${b.event} is ${day} at ${time}.\n\nJoin here: ${location.origin}/room/${b.room ?? b.id}\n\nNeed to move it? Just reply here.${hostName ? `\n– ${hostName}` : ""}`;
 }
 
 /** Free WhatsApp reminder: opens the host's own WhatsApp with the message written. Shown for upcoming bookings with a phone number. */

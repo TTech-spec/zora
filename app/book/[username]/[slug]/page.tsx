@@ -78,6 +78,7 @@ function Flow({ host, event, busy, setBusy }: { host: PublicHost; event: EventTy
   const [saving, setSaving] = React.useState(false);
   const [failed, setFailed] = React.useState(false);
   const [bookingId, setBookingId] = React.useState<string | null>(null);
+  const [room, setRoom] = React.useState<string | null>(null);
 
   const today = React.useMemo(() => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; }, []);
   const slots = React.useCallback((d: Date) => slotsForDay(d, host.weekly, event.duration, busy, host.timezone, host.daysOff, { ...event, special: host.special }), [host, event, busy]);
@@ -101,6 +102,7 @@ function Flow({ host, event, busy, setBusy }: { host: PublicHost; event: EventTy
       if (!host.live) { setBookingId("preview"); setStep("done"); return; }
       const res = await createBooking({ eventTypeId: event.id, start: new Date(time), name: v.name, email: v.email, phone: v.phone || undefined, answers: { ...answers, ...(v.guests ? { guests: v.guests } : {}) }, method: undefined, live: host.live });
       setBookingId(res.id);
+      setRoom(res.room);
       fetch(`/api/bookings/${res.id}/notify`, { method: "POST" }).catch(() => {});
       setStep("done");
     } catch (e) {
@@ -255,8 +257,8 @@ function Flow({ host, event, busy, setBusy }: { host: PublicHost; event: EventTy
           ) : (
             <div className={`${card} mt-4 overflow-hidden`}>
               {paid && <p className="border-b border-[#eceaf2] px-4 py-3 text-[13px] text-[#6f6b80]">To pay: {formatMoney(event.price)}. {host.name.split(" ")[0]} will tell you how.{refundUntil && refundUntil > new Date() ? ` Cancel by ${fmtD(refundUntil)}, ${fmtT(refundUntil)} if you can’t come.` : ""}</p>}
-              {bookingId && <a href={`/room/${bookingId}`} className="flex min-h-[56px] items-center gap-3 border-b border-[#eceaf2] px-4 text-[15px]"><Video className="size-5 text-[#4546d6]" /> Meeting link</a>}
-              <a href={calendarUrl(event, host, time, bookingId)} target="_blank" rel="noreferrer" className="flex min-h-[56px] items-center gap-3 border-b border-[#eceaf2] px-4 text-[15px]"><CalendarPlus className="size-5 text-[#4546d6]" /> Add to calendar</a>
+              {room && <a href={`/room/${room}`} className="flex min-h-[56px] items-center gap-3 border-b border-[#eceaf2] px-4 text-[15px]"><Video className="size-5 text-[#4546d6]" /> Meeting link</a>}
+              <a href={calendarUrl(event, host, time, room)} target="_blank" rel="noreferrer" className="flex min-h-[56px] items-center gap-3 border-b border-[#eceaf2] px-4 text-[15px]"><CalendarPlus className="size-5 text-[#4546d6]" /> Add to calendar</a>
               <button onClick={() => cancel(true)} className="flex min-h-[56px] w-full items-center gap-3 border-b border-[#eceaf2] px-4 text-[15px]">Reschedule</button>
               <button onClick={() => cancel(false)} className="flex min-h-[56px] w-full items-center gap-3 px-4 text-[15px] text-[#e5484d]">Cancel</button>
             </div>
@@ -272,7 +274,7 @@ function Flow({ host, event, busy, setBusy }: { host: PublicHost; event: EventTy
     try {
       if (bookingId && bookingId !== "preview") await cancelBooking(bookingId, v.email);
       setBusy((b) => b.filter((x) => x.start !== Date.parse(time ?? "")));
-      setBookingId(null); setTime(null); setStep("month");
+      setBookingId(null); setRoom(null); setTime(null); setStep("month");
       toast(reschedule ? "Your old time is freed up. Pick a new one." : "Cancelled");
     } catch (e) { toast.error("Couldn’t cancel", { description: (e as Error).message }); }
   }

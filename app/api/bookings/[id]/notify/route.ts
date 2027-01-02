@@ -26,9 +26,16 @@ async function firebaseNotify(id: string) {
   const hostEmail = host?.email ?? (await adminAuth().getUser(b.host_id).then((u) => u.email ?? null).catch(() => null));
   const title = (b.event_title as string) ?? "Meeting";
   const when = formatWhen(b.start_at, host?.timezone ?? "Africa/Lagos");
-  const join = `${appUrl()}/room/${id}`;
+  const room = (b.room as string | undefined) ?? id;
+  const join = `${appUrl()}/room/${room}`;
   const mins = Math.round((Date.parse(b.end_at) - Date.parse(b.start_at)) / 60000);
-  await db.collection("meetings").doc(id).set({ room: id, host_id: b.host_id, booking_id: id, title: `${title} with ${b.invitee_name}`, scheduled_for: b.start_at, duration_min: mins, purpose: null, agenda: [], decisions: [], repeats: "never", overrides: {}, share_by_link: true, group_id: null, cancelled_at: null, cancel_note: null, started_at: null, ended_at: null, created_at: new Date().toISOString() }, { merge: true });
+  const call = db.collection("meetings").doc(room);
+  const group = Number(b.seats) > 1;
+  // The first person in a group opens the call; the others join it, keeping its agenda and notes as they are.
+  const made = { room, host_id: b.host_id, booking_id: room, title: group ? title : `${title} with ${b.invitee_name}`, scheduled_for: b.start_at, duration_min: mins, purpose: null, agenda: [], decisions: [], repeats: "never", overrides: {}, share_by_link: true, group_id: null, cancelled_at: null, cancel_note: null, started_at: null, ended_at: null, created_at: new Date().toISOString() };
+  await db.runTransaction(async (tx) => {
+    if (!(await tx.get(call)).exists) tx.set(call, made);
+  });
   const pending = b.status === "pending_payment" ? "\n\nNothing has been charged. Your host will tell you how to pay." : b.status === "pending_approval" ? "\n\nThe host will confirm shortly." : "";
   const hostName = host?.full_name ?? "your host";
   const ics = bookingIcs({ id, title, start: b.start_at, end: b.end_at, hostName, hostEmail, join });

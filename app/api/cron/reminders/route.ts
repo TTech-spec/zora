@@ -1,4 +1,5 @@
 import { isOver, nextStart } from "@/lib/occurrence";
+import { callStillOn } from "@/lib/server/booking-room";
 import { NextResponse } from "next/server";
 import { getAdmin } from "@/lib/server/admin";
 import { appUrl, formatWhen, sendEmail, sendSms } from "@/lib/server/notify";
@@ -132,7 +133,7 @@ async function firebaseReminders() {
   const remind = async ({ d, m }: (typeof soon)[number]) => {
     if (m.cancelled_at || m.alerted_for === m.scheduled_for) return;
     // A cancelled booking has no call to remind anyone about.
-    if (m.booking_id && (await db.collection("bookings").doc(m.booking_id).get()).data()?.status === "cancelled") return;
+    if (m.booking_id && !(await callStillOn(db, m.booking_id, d.id))) return;
     await d.ref.update({ alerted_for: m.scheduled_for }); // first, so a slow run never sends twice
     const mins = Math.max(0, Math.round((Date.parse(m.scheduled_for) - now) / 60e3));
     const label = mins <= 1 ? "is starting now" : `starts in ${mins} minutes`;

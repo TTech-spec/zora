@@ -27,7 +27,7 @@ export async function POST(request: Request) {
   if (!parsed.success) return NextResponse.json({ error: { code: "invalid", message: "Check the message", details: parsed.error.issues } }, { status: 400 });
   const v = parsed.data;
 
-  type Row = { id?: string; invitee_name: string; invitee_email: string; invitee_phone: string | null; start_at: string };
+  type Row = { id?: string; room?: string; invitee_name: string; invitee_email: string; invitee_phone: string | null; start_at: string };
   let fbRows: Row[] | null = null;
   if (fb) {
     const at = new Date().toISOString();
@@ -67,7 +67,7 @@ export async function POST(request: Request) {
   let delivered = 0;
   const skipped = new Set<string>();
   for (const p of people.values()) {
-    const fill = (t: string) => t.replaceAll("{{invitee_name}}", p.invitee_name.split(" ")[0]).replaceAll("{{start_time}}", formatWhen(p.start_at, tz)).replaceAll("{{join_link}}", p.id ? `${appUrl()}/room/${p.id}` : appUrl());
+    const fill = (t: string) => t.replaceAll("{{invitee_name}}", p.invitee_name.split(" ")[0]).replaceAll("{{start_time}}", formatWhen(p.start_at, tz)).replaceAll("{{join_link}}", p.id ? `${appUrl()}/room/${p.room ?? p.id}` : appUrl());
     const text = fill(v.body);
     const results = await Promise.all([
       v.channels.includes("email") ? sendEmail(p.invitee_email, v.subject ? fill(v.subject) : text.split("\n")[0].slice(0, 80), text) : null,

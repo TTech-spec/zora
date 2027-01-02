@@ -67,7 +67,7 @@ export default function CalendarPage() {
     const to = days[days.length - 1].getTime() + DAY - 1;
     const map = new Map<string, Event[]>();
     const add = (e: Event) => map.set(dateKey(e.start), [...(map.get(dateKey(e.start)) ?? []), e]);
-    const bookingRooms = new Set(bookings.map((b) => b.id));
+    const bookingRooms = new Set(bookings.flatMap((b) => [b.id, b.room]));
     for (const m of z.meetings) {
       if (m.booking_id || bookingRooms.has(m.room)) continue; // shown as the booking below
       const inv = z.meeting_invites.filter((i) => i.room === m.room);
@@ -77,7 +77,7 @@ export default function CalendarPage() {
     for (const b of bookings) {
       const at = Date.parse(b.start);
       if (b.status === "cancelled" || at < from || at > to) continue;
-      add({ key: `b-${b.id}`, start: at, mins: 30, title: b.event, sub: `${b.name} booked you`, href: `/bookings/${b.id}`, kind: "booking", names: [b.name], done: b.status === "completed" || b.status === "no_show" });
+      add({ key: `b-${b.id}`, room: b.room, start: at, mins: 30, title: b.event, sub: `${b.name} booked you`, href: `/bookings/${b.id}`, kind: "booking", names: [b.name], done: b.status === "completed" || b.status === "no_show" });
     }
     for (const list of map.values()) list.sort((a, b) => a.start - b.start);
     return map;

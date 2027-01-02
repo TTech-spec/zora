@@ -45,6 +45,8 @@ export type EventQuestion = { label: string; type: "text" | "dropdown" | "checkb
 
 export type BookingRow = {
   id: string;
+  /** The call it happens in: a group time shares one room. */
+  room?: string;
   name: string;
   email: string;
   event: string;
@@ -359,9 +361,9 @@ export function useBookings() {
     if (sessionLoading) return;
     if (isFirebaseConfigured && user) {
       setLoading(!recall("bookings"));
-      type F = { id: string; invitee_name: string; invitee_email: string; event_title?: string; start_at: string; status: BookingStatus; amount_minor: number; payment_method: string | null; invitee_phone?: string | null; whatsapp_sent_at?: string | null; answers?: Record<string, string | boolean> | null };
+      type F = { id: string; room?: string; invitee_name: string; invitee_email: string; event_title?: string; start_at: string; status: BookingStatus; amount_minor: number; payment_method: string | null; invitee_phone?: string | null; whatsapp_sent_at?: string | null; answers?: Record<string, string | boolean> | null };
       void fbBooking<{ rows: F[] }>(null, "?mine=bookings")
-        .then((j) => setRows(j.rows.map((b) => ({ id: b.id, name: b.invitee_name, email: b.invitee_email, event: b.event_title ?? "Booking", start: b.start_at, status: b.status, amount: Number(b.amount_minor), method: b.payment_method ?? undefined, phone: b.invitee_phone ?? null, whatsappSentAt: b.whatsapp_sent_at ?? null, answers: b.answers ?? null }))))
+        .then((j) => setRows(j.rows.map((b) => ({ id: b.id, room: b.room ?? b.id, name: b.invitee_name, email: b.invitee_email, event: b.event_title ?? "Booking", start: b.start_at, status: b.status, amount: Number(b.amount_minor), method: b.payment_method ?? undefined, phone: b.invitee_phone ?? null, whatsappSentAt: b.whatsapp_sent_at ?? null, answers: b.answers ?? null }))))
         .catch((e) => (console.error("[Zora] bookings", e), setFailed(true)))
         .finally(() => setLoading(false));
       return;
@@ -593,8 +595,8 @@ function tzOffsetMinutes(tz: string, at: Date) {
 
 export async function createBooking(input: { eventTypeId: string; start: Date; name: string; email: string; phone?: string; answers?: Record<string, string | boolean>; method?: string; live: boolean }) {
   if (isFirebaseConfigured && input.live) {
-    const { id } = await fbBooking<{ id: string }>({ action: "book", eventTypeId: input.eventTypeId, start: input.start.toISOString(), name: input.name, email: input.email, phone: input.phone, answers: input.answers, method: input.method });
-    return { id, live: true };
+    const { id, room } = await fbBooking<{ id: string; room: string }>({ action: "book", eventTypeId: input.eventTypeId, start: input.start.toISOString(), name: input.name, email: input.email, phone: input.phone, answers: input.answers, method: input.method });
+    return { id, room, live: true };
   }
   const supabase = getSupabase();
   if (!input.live || !supabase) throw new Error("Booking isn’t available right now.");
@@ -608,7 +610,7 @@ export async function createBooking(input: { eventTypeId: string; start: Date; n
     p_method: input.method ?? null,
   });
   if (error) throw new Error(error.message);
-  return { id: data as string, live: true };
+  return { id: data as string, room: data as string, live: true };
 }
 
 /** Invitee cancels their own booking (needs the email they booked with). */

@@ -60,7 +60,7 @@ export default function BookingPage() {
           </>
         ) : (
           <>
-            <Primary onClick={() => router.push(`/room/${b.id}`)}>Open the call</Primary>
+            <Primary onClick={() => router.push(`/room/${b.room ?? b.id}`)}>Open the call</Primary>
             <Secondary onClick={() => setConfirm(true)}>Cancel booking</Secondary>
           </>
         )

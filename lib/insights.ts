@@ -112,7 +112,7 @@ export function corporateInsights(bookings: BookingRow[], meetings: MeetingRow[]
   const past = bookings.filter((b) => t(b.start) < now() && ["confirmed", "completed", "no_show"].includes(b.status));
   const showRate = past.length ? Math.round((past.filter((b) => b.status !== "no_show").length / past.length) * 100) : null;
   const today = [
-    ...bookings.filter((b) => live(b) && new Date(b.start).toDateString() === new Date().toDateString()).map((b) => ({ id: b.id, title: `${b.event} · ${b.name}`, at: b.start })),
+    ...bookings.filter((b) => live(b) && new Date(b.start).toDateString() === new Date().toDateString()).map((b) => ({ id: b.room ?? b.id, title: `${b.event} · ${b.name}`, at: b.start })),
     ...meetings.filter((m) => m.scheduled_for && new Date(m.scheduled_for).toDateString() === new Date().toDateString()).map((m) => ({ id: m.room, title: m.title, at: m.scheduled_for! })),
   ].sort((a, b) => t(a.at) - t(b.at));
   return { meetingsThisWeek: weekBookings.length + weekRooms.length, hours: seconds / 3600, showRate, today };

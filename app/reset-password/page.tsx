@@ -8,6 +8,10 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { confirmPasswordReset, signInWithEmailAndPassword, verifyPasswordResetCode } from "firebase/auth";
+import { fbAuth, startServerSession } from "@/lib/firebase/client";
+import { isFirebaseConfigured } from "@/lib/firebase/config";
+import { authProblem } from "@/lib/firebase/auth-problem";
 import { getSupabase } from "@/lib/supabase/client";
 import { AuthScene, FieldBox, PrimaryButton } from "@/components/auth/auth-scene";
 
@@ -23,15 +27,28 @@ export default function ResetPasswordPage() {
   const [state, setState] = React.useState<"checking" | "ready" | "expired">("checking");
   const { register, handleSubmit, formState } = useForm<z.infer<typeof schema>>({ resolver: zodResolver(schema), mode: "onTouched" });
 
-  // The email link signs the person in for this one step (via /auth/callback).
+  const link = React.useRef({ code: "", email: "" });
+  // Firebase: the link carries a one-time code. (Supabase: it signs the person in for this one step.)
   React.useEffect(() => {
+    if (isFirebaseConfigured) {
+      const code = new URLSearchParams(window.location.search).get("oobCode");
+      if (!code) return setState("expired");
+      verifyPasswordResetCode(fbAuth()!, code).then(
+        (email) => ((link.current = { code, email }), setState("ready")),
+        (e) => {
+          if (/network/.test((e as { code?: string }).code ?? "")) toast.error("Couldn’t check your link", { description: authProblem(e) });
+          setState("expired");
+        }
+      );
+      return;
+    }
     const supabase = getSupabase();
     if (!supabase) return setState("expired");
     supabase.auth.getUser().then(({ data }) => setState(data.user ? "ready" : "expired"));
   }, []);
 
   return (
-    <AuthScene scene="gold" pill={{ href: "/login", label: "Log in", prompt: "Changed your mind?" }} photoLabel="PHOTO: coach on a call, golden hour" panelTitle="Almost back in" panelText="Choose a new password you’ll remember.">
+    <AuthScene scene="gold" pill={{ href: "/start", label: "Log in", prompt: "Changed your mind?" }} photoLabel="PHOTO: coach on a call, golden hour" panelTitle="Almost back in" panelText="Choose a new password you’ll remember.">
       {state === "checking" && (
         <p className="flex items-center justify-center gap-2 py-10 text-[#67637b]">
           <Loader2 className="size-5 animate-spin" /> Checking your link…
@@ -57,6 +74,23 @@ export default function ResetPasswordPage() {
             noValidate
             className="grid gap-3 lg:gap-4"
             onSubmit={handleSubmit(async (v) => {
+              if (isFirebaseConfigured) {
+                const { code, email } = link.current;
+                try {
+                  await confirmPasswordReset(fbAuth()!, code, v.password);
+                } catch (e) {
+                  return void toast.error("Couldn’t change your password", { description: authProblem(e) });
+                }
+                try {
+                  await signInWithEmailAndPassword(fbAuth()!, email, v.password);
+                  await startServerSession();
+                } catch {
+                  toast.success("Password changed", { description: "Now log in with it." });
+                  return router.replace("/start");
+                }
+                toast.success("Password changed", { description: "You’re logged in." });
+                return router.replace("/dashboard");
+              }
               const { error } = await getSupabase()!.auth.updateUser({ password: v.password });
               if (error) return void toast.error(/different|same/i.test(error.message) ? "Pick a password you haven’t used before." : error.message);
               toast.success("Password changed", { description: "You’re logged in." });

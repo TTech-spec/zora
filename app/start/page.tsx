@@ -5,15 +5,17 @@ import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ArrowLeft, Bell, Mic, Phone, PhoneOff } from "lucide-react";
 import { toast } from "sonner";
 import { getSupabase } from "@/lib/supabase/client";
-import { signInWithCustomToken } from "firebase/auth";
-import { doc, setDoc } from "firebase/firestore";
+import Link from "next/link";
+import { signInWithCustomToken, signInWithEmailAndPassword } from "firebase/auth";
+import { authProblem } from "@/lib/firebase/auth-problem";
+import { doc, getDoc, setDoc } from "firebase/firestore";
 import { isFirebaseConfigured } from "@/lib/firebase/config";
 import { fbAuth, fbDb, fbSignOut, startServerSession } from "@/lib/firebase/client";
 import { OrDivider, SocialButtons } from "@/components/auth/auth-scene";
 
 /* Flow 10 · First time: Welcome, Email, Code, Your name, Ringing, Your first ring. */
 
-type Step = "welcome" | "email" | "code" | "name" | "ringing" | "ring";
+type Step = "welcome" | "email" | "password" | "code" | "name" | "ringing" | "ring";
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PENDING_NAME = "zora:pending-name"; // account made, no name yet: resume at Your name
 const RING_ASKED = "zora:ring-asked";
@@ -111,6 +113,7 @@ export default function StartPage() {
   const router = useRouter();
   const [step, setStep] = React.useState<Step>("welcome");
   const [email, setEmail] = React.useState("");
+  const [password, setPassword] = React.useState("");
   const [code, setCode] = React.useState("");
   const [name, setName] = React.useState("");
   const [busy, setBusy] = React.useState(false);
@@ -199,6 +202,21 @@ export default function StartPage() {
       localStorage.setItem(PENDING_NAME, "1");
       setStep("name");
     } else router.replace(nextDest()); // signing back in skips the name
+  }
+
+  async function logIn() {
+    setBusy(true);
+    try {
+      const { user } = await signInWithEmailAndPassword(fbAuth()!, email.trim(), password);
+      await startServerSession();
+      const named = (await getDoc(doc(fbDb()!, "profiles", user.uid))).data()?.full_name;
+      if (named) return router.replace(nextDest());
+      localStorage.setItem(PENDING_NAME, "1");
+      setStep("name");
+    } catch (e) {
+      toast.error("Couldn’t log in", { description: authProblem(e) });
+    }
+    setBusy(false);
   }
 
   async function saveName() {
@@ -292,6 +310,33 @@ export default function StartPage() {
               <button type="submit" disabled={!EMAIL_RE.test(email.trim()) || busy} className={`${btn} bg-[#5b5cf0] text-white`}>
                 {busy && <span className="size-5 animate-spin rounded-full border-2 border-white/40 border-t-white" />}
                 Send code
+              </button>
+              {isFirebaseConfigured && (
+                <button type="button" onClick={() => setStep("password")} className="mt-2 h-11 text-[15px] font-semibold text-[#5b5cf0]">
+                  Use a password instead
+                </button>
+              )}
+            </form>
+          </Shell>
+        )}
+
+        {step === "password" && (
+          <Shell onBack={() => setStep("email")}>
+            <h1 className="mt-4 text-[26px] leading-[32px] font-bold tracking-[-0.6px]">Log in with your password</h1>
+            <form
+              className="mt-7 flex flex-1 flex-col gap-3"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (EMAIL_RE.test(email.trim()) && password) void logIn();
+              }}
+            >
+              <input type="email" inputMode="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" aria-label="Email" className="h-[56px] w-full rounded-2xl border-2 border-[#e7e4f0] bg-white px-4 text-[17px] outline-none focus:border-[#5b5cf0]" />
+              <input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Password" aria-label="Password" className="h-[56px] w-full rounded-2xl border-2 border-[#e7e4f0] bg-white px-4 text-[17px] outline-none focus:border-[#5b5cf0]" />
+              <Link href="/forgot-password" className="grid h-11 place-items-center self-start text-[15px] font-semibold text-[#5b5cf0]">Forgot or don’t have a password?</Link>
+              <div className="flex-1" />
+              <button type="submit" disabled={!EMAIL_RE.test(email.trim()) || !password || busy} className={`${btn} bg-[#5b5cf0] text-white`}>
+                {busy && <span className="size-5 animate-spin rounded-full border-2 border-white/40 border-t-white" />}
+                Log in
               </button>
             </form>
           </Shell>
